@@ -30,3 +30,9 @@ export async function listGames() {
   const all = (await tx('readonly', (s) => s.getAll())) || [];
   return all.sort((a, b) => a.added - b.added);
 }
+
+export async function updateGame(id, changes) {
+  const game = await getGame(id);
+  if (!game) throw new Error('Game not found');
+  await tx('readwrite', (s) => s.put({ ...game, ...changes }));
+}

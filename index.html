@@ -14,29 +14,66 @@
 <body class="crt">
 <div id="screen">
   <header id="statusbar">
-    <span>ARCADE<b>OS</b> v0.1</span>
+    <span>ARCADE<b>OS</b> v0.2</span>
     <span id="status-games">0 GAMES</span>
     <span id="clock">--:--:--</span>
   </header>
+
+  <!-- Every menu button runs a terminal command, so people learn the commands by using the menu. -->
+  <nav id="menubar" aria-label="Main menu">
+    <button type="button" data-cmd="help"><kbd>F1</kbd> Help</button>
+    <button type="button" data-cmd="ls"><kbd>F2</kbd> My Games</button>
+    <button type="button" data-cmd="catalog"><kbd>F3</kbd> Free Games</button>
+    <button type="button" data-cmd="upload" class="primary"><kbd>F4</kbd> Upload Game</button>
+    <button type="button" data-cmd="systems"><kbd>F6</kbd> Consoles</button>
+    <button type="button" data-cmd="controls"><kbd>F7</kbd> Controls</button>
+    <button type="button" data-cmd="theme next"><kbd>F8</kbd> Color</button>
+  </nav>
 
   <main id="terminal" aria-live="polite">
     <div id="output"></div>
     <div id="prompt-line">
       <span id="prompt">guest@arcadeos:~$</span>
-      <input id="cmd" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Command input">
+      <input id="cmd" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Command input" placeholder="type a command, e.g. help">
     </div>
+    <div id="hint" class="dim">Type a command and press Enter, or click a button in the menu above.</div>
   </main>
 
   <section id="console-window" hidden>
     <div id="console-titlebar">
       <span id="console-title">RUNNING</span>
-      <span class="hint">[SHIFT+ESC] exit</span>
-      <button id="console-exit" type="button">[ X ]</button>
+      <button id="console-exit" type="button">[ X ] EXIT</button>
     </div>
     <div id="console-body"></div>
+    <div id="console-help" class="dim"></div>
   </section>
 
-  <div id="dropzone" hidden>DROP ROM FILES TO INSTALL</div>
+  <div id="upload-modal" class="modal" role="dialog" aria-modal="true" aria-labelledby="upload-title" hidden>
+    <div class="modal-box">
+      <div class="modal-title">
+        <span id="upload-title">UPLOAD GAMES</span>
+        <button type="button" class="modal-close" data-close>[ X ]</button>
+      </div>
+      <div class="modal-body">
+        <div id="upload-drop" class="drop-area">
+          <div class="big">⇩ Drag game files here</div>
+          <div>or</div>
+          <button type="button" id="upload-browse" class="btn primary">[ CHOOSE FILES… ]</button>
+          <div class="dim small">ROM files such as .nes .sfc .gb .gba .n64 .md .ch8, or .zip.
+            Type <i>systems</i> for the full list.</div>
+        </div>
+        <div id="upload-list"></div>
+        <p class="dim small">Your games are stored only in this browser. Nothing is sent to a server.
+          Only upload games you own or that are free to share.</p>
+      </div>
+      <div class="modal-actions">
+        <button type="button" class="btn" data-close>Cancel</button>
+        <button type="button" id="upload-install" class="btn primary" disabled>Install</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="dropzone" hidden>DROP GAME FILES TO UPLOAD</div>
 </div>
 <input id="file-input" type="file" multiple hidden>
 <script type="module" src="js/main.js"></script>

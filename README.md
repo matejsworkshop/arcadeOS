@@ -5,12 +5,16 @@ It's a static site with no build step, made to be hosted on GitHub Pages.
 
 ## Features
 
-- **Terminal shell**: a CRT look with scanlines and glow, a boot sequence, command history, TAB completion and clickable output.
+- **Terminal shell, but easy to use**: a CRT look with scanlines and glow. A menu bar (F1–F8), a quick-start screen
+  and clickable buttons mean you never have to type, but every button runs a real command, so typing works too.
+  Mistyped commands get a "did you mean…?" suggestion.
 - **24 systems**: NES, SNES, N64, DS, Game Boy / Color / Advance, PlayStation, Genesis, Master System,
   Game Gear, Sega CD, 32X, Atari 2600 / 7800 / Lynx, PC Engine, Virtual Boy, Neo Geo Pocket, WonderSwan,
   ColecoVision, Commodore 64, Arcade (FinalBurn Neo) and CHIP-8.
 - **Game library**: games are saved in the browser (IndexedDB), so they're still there after a reload.
-  Download them from the catalog with `get`, or add your own ROM files with `load` or by dragging them onto the page.
+  Download free games from the catalog, or **upload your own** with the *Upload Game* button (F4) or by dragging files
+  onto the page. The upload window detects the console from the file type, lets you set the title, and asks you to
+  pick a console when it can't tell (e.g. .zip files). Games are shown as cards with Play / Rename / Delete.
 - **Built-in CHIP-8 VM** with two original games (*Squash*, *Meteor Dodge*), so you can play right away.
 - **Themes**: `theme green|amber|cyan|white`. Turn the CRT effect on or off with `crt`.
 
@@ -23,11 +27,12 @@ which is loaded from its CDN the first time you play.
 |---|---|
 | `help` | List all commands |
 | `systems` | Supported consoles and file types |
-| `catalog` / `get <n\|all>` | Browse games and download them into your library |
-| `load [system]` | Install ROM files from your computer |
-| `ls` / `play <id\|title>` / `rm <id>` / `info <id>` | Manage and play your library |
-| `controls` | Keyboard mappings |
-| `theme`, `crt`, `clear`, `about`, `reboot` | Change the look, clear the screen, restart |
+| `ls` | My games (F2) |
+| `catalog` / `get <n\|all>` | Browse and download free games (F3) |
+| `upload [console]` | Open the upload window for your own game files (F4) |
+| `play <id\|title>` / `rename <id> [title]` / `rm <id>` / `info <id>` | Play and manage games |
+| `systems` / `controls` | Supported consoles (F6) / keyboard controls (F7) |
+| `theme`, `crt`, `clear`, `home`, `about`, `reboot` | Screen color (F8), scanlines, clear, welcome screen, restart |
 
 Exit a running game with **Shift+Esc** or the `[ X ]` button.
 
@@ -49,7 +54,7 @@ Go to **Settings → Pages**, set **Source: Deploy from a branch**, and pick the
 
 Put the ROM under `roms/<system>/` and add an entry to `games/catalog.json`.
 **Only add games you have the right to distribute**: your own work, public domain, or freely licensed homebrew.
-Commercial ROMs must not be hosted here. Users can load their own copies locally with `load`.
+Commercial ROMs must not be hosted here. Users can upload their own copies, which stay in their browser.
 
 The CHIP-8 games are written in assembly in `roms/chip8/src/`. Rebuild them with:
 
@@ -67,6 +72,7 @@ js/main.js        shell, commands, console window
 js/chip8.js       CHIP-8 interpreter
 js/systems.js     supported consoles
 js/library.js     IndexedDB game storage
+js/upload.js      upload dialog
 games/catalog.json
 roms/
 ```

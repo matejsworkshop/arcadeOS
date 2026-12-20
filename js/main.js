@@ -1,19 +1,20 @@
 import { Chip8 } from './chip8.js';
-import { SYSTEMS, systemById, detectSystem } from './systems.js';
-import { addGame, getGame, listGames, removeGame } from './library.js';
+import { SYSTEMS, systemById } from './systems.js';
+import { addGame, getGame, listGames, removeGame, updateGame } from './library.js';
+import { openUpload, closeUpload, isUploadOpen } from './upload.js';
 
 const $ = (sel) => document.querySelector(sel);
 const output = $('#output');
 const input = $('#cmd');
 const terminal = $('#terminal');
-const fileInput = $('#file-input');
 const consoleWin = $('#console-window');
 const consoleBody = $('#console-body');
+const PROMPT = 'guest@arcadeos:~$';
 
 const THEMES = ['green', 'amber', 'cyan', 'white'];
 const history = JSON.parse(localStorage.getItem('arcadeos.history') || '[]');
 let historyPos = history.length;
-let pendingAnswer = null; // resolver while the shell is asking a question
+let pendingAnswer = null; // resolver while the shell is waiting for an answer
 let session = null;       // the running game, if any
 let catalogCache = null;
 
@@ -21,32 +22,58 @@ let catalogCache = null;
 
 function el(tag, props = {}, children = []) {
   const node = Object.assign(document.createElement(tag), props);
-  for (const c of [].concat(children)) node.append(c instanceof Node ? c : String(c));
+  for (const c of [].concat(children)) if (c != null) node.append(c instanceof Node ? c : String(c));
   return node;
 }
 
 function print(content = '', cls = '') {
   const line = el('div', { className: 'line ' + cls }, content);
   output.append(line);
-  terminal.scrollTop = terminal.scrollHeight;
+  scrollDown();
   return line;
 }
 
-// A clickable command: runs as if typed.
+const scrollDown = () => { terminal.scrollTop = terminal.scrollHeight; };
+
+// Inline clickable text that runs a command as if it were typed.
 function link(label, command = label) {
-  const a = el('a', { className: 'cmd', href: '#', title: command }, label);
+  const a = el('a', { className: 'cmd', href: '#', title: `Runs: ${command}` }, label);
   a.addEventListener('click', (e) => { e.preventDefault(); run(command); });
   return a;
+}
+
+// A bracketed button that runs a command.
+function button(label, command, cls = '') {
+  const b = el('button', { type: 'button', className: 'btn ' + cls, title: `Runs: ${command}` }, label);
+  b.addEventListener('click', () => run(command));
+  return b;
 }
 
 const pad = (s, n) => String(s).padEnd(n);
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const fmtSize = (b) => (b < 1024 ? b + ' B' : b < 1048576 ? (b / 1024).toFixed(1) + ' KB' : (b / 1048576).toFixed(1) + ' MB');
+const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
-function ask(question) {
-  print(question, 'warn');
-  $('#prompt').textContent = '?';
+// Ask a question. `choices` are [label, answer] pairs shown as buttons; typing works too.
+function ask(question, choices = []) {
+  const buttons = choices.map(([label, value]) => {
+    const b = el('button', { type: 'button', className: 'btn' }, label);
+    b.addEventListener('click', () => answer(value));
+    return b;
+  });
+  print([question, ' ', ...buttons.flatMap((b) => [b, ' '])], 'warn');
+  $('#prompt').textContent = 'answer>';
+  input.focus();
   return new Promise((resolve) => { pendingAnswer = resolve; });
+}
+
+function answer(value) {
+  if (!pendingAnswer) return;
+  print([el('span', { className: 'dim' }, 'answer> '), value]);
+  const resolve = pendingAnswer;
+  pendingAnswer = null;
+  $('#prompt').textContent = PROMPT;
+  resolve(value);
 }
 
 function progressBar(line, label, frac) {
@@ -55,9 +82,10 @@ function progressBar(line, label, frac) {
 }
 
 async function refreshStatus() {
-  const n = (await listGames()).length;
-  $('#status-games').textContent = `${n} GAME${n === 1 ? '' : 'S'}`;
+  $('#status-games').textContent = plural((await listGames()).length, 'GAME').toUpperCase();
 }
+
+function heading(text) { print(text, 'inv'); }
 
 // ---------------------------------------------------------------- banner
 
@@ -76,41 +104,59 @@ const banner = (word) => [0, 1, 2, 3, 4, 5].map((r) => [...word].map((c) => LETT
 // ---------------------------------------------------------------- commands
 
 const COMMANDS = {
-  help: { desc: 'show this help', run: cmdHelp },
-  systems: { desc: 'list supported consoles', run: cmdSystems },
-  catalog: { desc: 'browse games available to download', run: cmdCatalog },
-  get: { args: '<n|all>', desc: 'download a catalog game into your library', run: cmdGet },
-  load: { args: '[system]', desc: 'install ROM files from your computer (or drag & drop)', run: cmdLoad },
-  ls: { desc: 'list games in your library', run: cmdLs },
-  play: { args: '<id|title>', desc: 'start a game', run: cmdPlay },
-  info: { args: '<id>', desc: 'show details about a game', run: cmdInfo },
-  rm: { args: '<id>', desc: 'delete a game from your library', run: cmdRm },
-  controls: { desc: 'show keyboard controls', run: cmdControls },
-  theme: { args: '<' + THEMES.join('|') + '>', desc: 'change phosphor color', run: cmdTheme },
-  crt: { args: '[on|off]', desc: 'toggle scanline effect', run: cmdCrt },
-  clear: { desc: 'clear the screen', run: () => { output.innerHTML = ''; } },
-  about: { desc: 'about ArcadeOS', run: cmdAbout },
-  reboot: { desc: 'restart the system', run: () => boot() },
+  // games
+  ls:       { group: 'GAMES', desc: 'show the games in your library', run: cmdLs },
+  catalog:  { group: 'GAMES', desc: 'browse free games you can download', run: cmdCatalog },
+  get:      { group: 'GAMES', args: '<number|all>', desc: 'download a free game, e.g. get 1', run: cmdGet },
+  upload:   { group: 'GAMES', args: '[console]', desc: 'add your own game files (ROMs)', run: cmdUpload },
+  play:     { group: 'GAMES', args: '<id|title>', desc: 'start a game, e.g. play 1', run: cmdPlay },
+  rename:   { group: 'GAMES', args: '<id> [title]', desc: 'change a game\'s title', run: cmdRename },
+  info:     { group: 'GAMES', args: '<id>', desc: 'show details about a game', run: cmdInfo },
+  rm:       { group: 'GAMES', args: '<id>', desc: 'delete a game from your library', run: cmdRm },
+  // help
+  help:     { group: 'HELP', desc: 'show this list', run: cmdHelp },
+  systems:  { group: 'HELP', desc: 'consoles you can play and their file types', run: cmdSystems },
+  controls: { group: 'HELP', desc: 'which keys to press in games', run: cmdControls },
+  about:    { group: 'HELP', desc: 'about ArcadeOS', run: cmdAbout },
+  // look
+  theme:    { group: 'SCREEN', args: '<' + THEMES.join('|') + '>', desc: 'change the screen color', run: cmdTheme },
+  crt:      { group: 'SCREEN', args: '[on|off]', desc: 'turn the old-TV scanlines on or off', run: cmdCrt },
+  clear:    { group: 'SCREEN', desc: 'clear the screen (or press Ctrl+L)', run: () => { output.innerHTML = ''; } },
+  home:     { group: 'SCREEN', desc: 'show the welcome screen again', run: () => welcome(true) },
+  reboot:   { group: 'SCREEN', desc: 'restart ArcadeOS', run: () => boot() },
 };
-const ALIASES = { '?': 'help', cls: 'clear', dir: 'ls', library: 'ls', list: 'ls', run: 'play', del: 'rm', download: 'get', install: 'load', keys: 'controls' };
+const ALIASES = {
+  '?': 'help', cls: 'clear', dir: 'ls', library: 'ls', list: 'ls', games: 'ls', mygames: 'ls',
+  run: 'play', start: 'play', del: 'rm', delete: 'rm', remove: 'rm', download: 'get', store: 'catalog', shop: 'catalog',
+  load: 'upload', install: 'upload', add: 'upload', import: 'upload', mv: 'rename', consoles: 'systems', keys: 'controls',
+  color: 'theme', colour: 'theme', menu: 'home', welcome: 'home',
+};
 
 function cmdHelp() {
-  print('AVAILABLE COMMANDS', 'inv');
-  for (const [name, c] of Object.entries(COMMANDS)) {
-    print([link(pad(name, 9), name), pad(c.args || '', 18), el('span', { className: 'dim' }, c.desc)]);
+  heading('HOW TO USE ARCADEOS');
+  print('Type a command and press Enter, click a menu button at the top, or click any [button] or underlined word.');
+  for (const group of ['GAMES', 'HELP', 'SCREEN']) {
+    print('');
+    print(group, 'dim');
+    for (const [name, c] of Object.entries(COMMANDS).filter(([, c]) => c.group === group)) {
+      print(['  ', link(pad(name, 9), name), pad(c.args || '', 15), el('span', { className: 'dim' }, c.desc)]);
+    }
   }
   print('');
-  print('Tip: TAB completes commands, UP/DOWN recalls history. Underlined text is clickable.', 'dim');
+  print('SHORTCUTS', 'dim');
+  print('  F1–F8 menu buttons · TAB completes a command · ↑/↓ earlier commands · Shift+Esc leaves a game', 'dim');
 }
 
 function cmdSystems() {
-  print(`${pad('ID', 11)}${pad('CONSOLE', 32)}${pad('YEAR', 6)}FILES`, 'inv');
+  heading(`CONSOLES — ${SYSTEMS.length} supported`);
+  print(`${pad('ID', 11)}${pad('CONSOLE', 32)}${pad('YEAR', 6)}GAME FILES`, 'dim');
   for (const s of SYSTEMS) {
-    print([pad(s.id, 11), pad(s.name, 32), pad(s.year, 6), el('span', { className: 'dim' }, s.ext.length ? s.ext.map((e) => '.' + e).join(' ') : `(use: load ${s.id})`)]);
+    const files = s.ext.length ? s.ext.map((e) => '.' + e).join(' ') : '.zip (choose this console when uploading)';
+    print([pad(s.id, 11), pad(s.name, 32), pad(s.year, 6), el('span', { className: 'dim' }, files)]);
   }
   print('');
-  print('CHIP-8 runs on the built-in VM. Other systems are emulated by EmulatorJS (loaded on first play).', 'dim');
-  print('Zipped ROMs (.zip/.7z) are accepted too: use `load <system>` so ArcadeOS knows which console to use.', 'dim');
+  print('Zipped games (.zip / .7z) work too: choose the console in the upload window.', 'dim');
+  print(['To add a game: ', button('⇪ UPLOAD GAME', 'upload', 'primary')]);
 }
 
 async function loadCatalog() {
@@ -122,37 +168,53 @@ async function loadCatalog() {
   return catalogCache;
 }
 
+function card({ system, title, meta, desc, actions, onOpen }) {
+  const t = el('div', { className: 'card-title' }, title);
+  if (onOpen) { t.classList.add('clickable'); t.addEventListener('click', onOpen); }
+  return el('div', { className: 'card' }, [
+    el('div', { className: 'card-sys' }, system),
+    t,
+    meta && el('div', { className: 'card-meta dim' }, meta),
+    desc && el('div', { className: 'card-desc dim' }, desc),
+    el('div', { className: 'card-actions' }, actions),
+  ]);
+}
+
 async function cmdCatalog() {
   let games;
-  try { games = await loadCatalog(); } catch (e) { return print('Could not load catalog: ' + e.message, 'err'); }
+  try { games = await loadCatalog(); } catch (e) { return print('Could not load the game catalog: ' + e.message, 'err'); }
   const installed = new Map((await listGames()).filter((g) => g.catalogId).map((g) => [g.catalogId, g.id]));
-  print(`GAME CATALOG — ${games.length} titles`, 'inv');
+  heading(`FREE GAMES — ${plural(games.length, 'title')}, free to download and play`);
+  const grid = el('div', { className: 'cards' });
   games.forEach((g, i) => {
-    const sys = systemById(g.system);
-    const action = installed.has(g.id)
-      ? link('[play]', `play ${installed.get(g.id)}`)
-      : link('[get]', `get ${i + 1}`);
-    print([pad(`${i + 1}.`, 4), pad(g.title, 20), pad(sys?.id ?? g.system, 10), action]);
-    print(`    ${g.description}  (${g.author}, ${g.license})`, 'dim');
+    const have = installed.get(g.id);
+    grid.append(card({
+      system: systemById(g.system)?.name ?? g.system,
+      title: g.title,
+      meta: `by ${g.author} · ${g.license}`,
+      desc: g.description,
+      actions: have ? [button('▶ PLAY', `play ${have}`, 'primary'), el('span', { className: 'dim small' }, ' in your library')]
+                    : [button('⇩ GET', `get ${i + 1}`, 'primary')],
+    }));
   });
-  print('');
-  print(['Download with ', link('get <n>', 'get 1'), ' or ', link('get all'), '.'], 'dim');
+  print(grid);
+  print(['Download everything: ', button('⇩ GET ALL', 'get all'), '   Have your own games? ', button('⇪ UPLOAD', 'upload')], 'dim');
 }
 
 async function cmdGet(args) {
-  if (!args[0]) return print('usage: get <n|all>   (see `catalog`)', 'warn');
+  if (!args[0]) return print(['Which game? For example ', link('get 1'), '. See the list with ', link('catalog'), '.'], 'warn');
   let games;
-  try { games = await loadCatalog(); } catch (e) { return print('Could not load catalog: ' + e.message, 'err'); }
+  try { games = await loadCatalog(); } catch (e) { return print('Could not load the game catalog: ' + e.message, 'err'); }
   const picks = args[0] === 'all' ? games : [games[Number(args[0]) - 1] || games.find((g) => g.id === args[0])];
   const have = new Set((await listGames()).map((g) => g.catalogId));
   for (const g of picks) {
-    if (!g) { print(`No catalog entry "${args[0]}".`, 'err'); continue; }
-    if (have.has(g.id)) { print(`${g.title} is already installed.`, 'dim'); continue; }
+    if (!g) { print(`There is no game number "${args[0]}". Type catalog to see the list.`, 'err'); continue; }
+    if (have.has(g.id)) { print(`${g.title} is already in your library.`, 'dim'); continue; }
     const line = print('');
     try {
-      const data = await download(g.url, (f) => progressBar(line, `GET ${pad(g.title, 16)}`, f));
+      const data = await download(g.url, (f) => progressBar(line, `Downloading ${pad(g.title, 16)}`, f));
       const id = await addGame({ title: g.title, system: g.system, filename: g.url.split('/').pop(), data, source: 'catalog', catalogId: g.id });
-      print([`Installed "${g.title}" as #${id}. `, link('[play]', `play ${id}`)]);
+      print([`✓ "${g.title}" added to your library. `, button('▶ PLAY', `play ${id}`, 'primary')]);
     } catch (e) {
       print(`Download failed for ${g.title}: ${e.message}`, 'err');
     }
@@ -179,28 +241,14 @@ async function download(url, onProgress) {
   return new Blob(chunks);
 }
 
-function cmdLoad(args) {
+async function cmdUpload(args, files = []) {
   const forced = args[0] && systemById(args[0]);
-  if (args[0] && !forced) return print(`Unknown system "${args[0]}". Type \`systems\` for the list.`, 'err');
-  fileInput.dataset.system = forced ? forced.id : '';
-  fileInput.value = '';
-  fileInput.click();
-  print('Opening file picker… (you can also drag & drop ROM files onto this window)', 'dim');
-}
-
-async function installFiles(files, forcedSystem) {
-  for (const file of files) {
-    let sys = forcedSystem ? systemById(forcedSystem) : detectSystem(file.name);
-    while (!sys) {
-      const answer = await ask(`Which system is "${file.name}" for? Type an id (e.g. nes, snes, gba), or "skip":`);
-      if (answer === 'skip' || answer === '') break;
-      sys = systemById(answer);
-      if (!sys) print(`Unknown system "${answer}".`, 'err');
-    }
-    if (!sys) { print(`Skipped ${file.name}.`, 'dim'); continue; }
-    const title = file.name.replace(/\.[^.]+$/, '').replace(/[_]+/g, ' ');
-    const id = await addGame({ title, system: sys.id, filename: file.name, data: file, source: 'local' });
-    print([`Installed "${title}" [${sys.id}] as #${id} (${fmtSize(file.size)}). `, link('[play]', `play ${id}`)]);
+  if (args[0] && !forced) return print([`I don't know a console called "${args[0]}". See `, link('systems'), ' for the list.'], 'err');
+  print('Upload window opened: choose or drop your game files there.', 'dim');
+  const installed = await openUpload(files, forced?.id);
+  if (!installed.length) return print('Upload cancelled.', 'dim');
+  for (const g of installed) {
+    print([`✓ "${g.title}" (${g.system.name}) added to your library. `, button('▶ PLAY', `play ${g.id}`, 'primary')]);
   }
   refreshStatus();
 }
@@ -208,65 +256,99 @@ async function installFiles(files, forcedSystem) {
 async function cmdLs() {
   const games = await listGames();
   if (!games.length) {
-    print('Your library is empty.');
-    print(['Try ', link('catalog'), ' to download games, or ', link('load'), ' to add your own ROMs.'], 'dim');
+    heading('MY GAMES — empty');
+    print('You have no games yet. Get some free ones or upload your own:');
+    print([button('⇩ FREE GAMES', 'catalog', 'primary'), ' ', button('⇪ UPLOAD GAME', 'upload', 'primary')]);
     return;
   }
-  print(`${pad('ID', 5)}${pad('TITLE', 28)}${pad('SYSTEM', 11)}${pad('SIZE', 10)}`, 'inv');
+  heading(`MY GAMES — ${plural(games.length, 'game')}`);
+  const grid = el('div', { className: 'cards' });
   for (const g of games) {
-    print([pad('#' + g.id, 5), pad(g.title.slice(0, 26), 28), pad(g.system, 11), pad(fmtSize(g.size), 10),
-      link('[play]', `play ${g.id}`), ' ', link('[rm]', `rm ${g.id}`)]);
+    grid.append(card({
+      system: systemById(g.system)?.name ?? g.system,
+      title: g.title,
+      meta: `#${g.id} · ${fmtSize(g.size)} · ${g.source === 'catalog' ? 'downloaded' : 'uploaded'}`,
+      onOpen: () => run(`play ${g.id}`),
+      actions: [button('▶ PLAY', `play ${g.id}`, 'primary'), button('RENAME', `rename ${g.id}`), button('DELETE', `rm ${g.id}`)],
+    }));
   }
+  print(grid);
+  print(['Add more: ', button('⇩ FREE GAMES', 'catalog'), ' ', button('⇪ UPLOAD GAME', 'upload')], 'dim');
 }
 
 async function findGame(arg) {
   if (!arg) return null;
   const games = await listGames();
   const id = Number(arg.replace(/^#/, ''));
+  const q = arg.toLowerCase();
   return games.find((g) => g.id === id)
-    || games.find((g) => g.title.toLowerCase() === arg.toLowerCase())
-    || games.find((g) => g.title.toLowerCase().startsWith(arg.toLowerCase()));
+    || games.find((g) => g.title.toLowerCase() === q)
+    || games.find((g) => g.title.toLowerCase().startsWith(q))
+    || games.find((g) => g.title.toLowerCase().includes(q));
+}
+
+async function needGame(args, verb) {
+  const g = await findGame(args.join(' '));
+  if (!g) {
+    print(args.length ? `No game matches "${args.join(' ')}".` : `Which game? Give its number, e.g. ${verb} 1.`, 'warn');
+    print(['See your games with ', link('ls'), '.'], 'dim');
+  }
+  return g;
 }
 
 async function cmdInfo(args) {
-  const g = await findGame(args.join(' '));
-  if (!g) return print('usage: info <id>   (see `ls`)', 'warn');
+  const g = await needGame(args, 'info');
+  if (!g) return;
   const sys = systemById(g.system);
-  print([['TITLE    ', g.title], ['SYSTEM   ', sys?.name], ['FILE     ', g.filename], ['SIZE     ', fmtSize(g.size)],
-    ['SOURCE   ', g.source], ['ADDED    ', new Date(g.added).toLocaleString()]].map((r) => r.join('')).join('\n'));
+  print([['TITLE    ', g.title], ['CONSOLE  ', sys?.name], ['FILE     ', g.filename], ['SIZE     ', fmtSize(g.size)],
+    ['SOURCE   ', g.source === 'catalog' ? 'downloaded from catalog' : 'uploaded by you'],
+    ['ADDED    ', new Date(g.added).toLocaleString()]].map((r) => r.join('')).join('\n'));
+  print([button('▶ PLAY', `play ${g.id}`, 'primary'), ' ', button('RENAME', `rename ${g.id}`), ' ', button('DELETE', `rm ${g.id}`)]);
+}
+
+async function cmdRename(args) {
+  const g = await needGame(args.slice(0, 1), 'rename');
+  if (!g) return;
+  let title = args.slice(1).join(' ');
+  if (!title) title = await ask(`New title for "${g.title}"? Type it and press Enter (empty = cancel):`);
+  if (!title.trim()) return print('Rename cancelled.', 'dim');
+  await updateGame(g.id, { title: title.trim() });
+  print(`✓ Renamed to "${title.trim()}".`);
 }
 
 async function cmdRm(args) {
-  const g = await findGame(args.join(' '));
-  if (!g) return print('usage: rm <id>   (see `ls`)', 'warn');
-  const answer = await ask(`Delete "${g.title}"? (y/n)`);
-  if (answer.toLowerCase().startsWith('y')) {
+  const g = await needGame(args, 'rm');
+  if (!g) return;
+  const a = await ask(`Delete "${g.title}" from your library?`, [['YES, DELETE', 'yes'], ['NO', 'no']]);
+  if (a.toLowerCase().startsWith('y')) {
     await removeGame(g.id);
-    print(`Deleted "${g.title}".`);
+    print(`✓ Deleted "${g.title}".`);
     refreshStatus();
-  } else print('Cancelled.', 'dim');
+  } else print('Kept it.', 'dim');
 }
 
 async function cmdPlay(args) {
-  const found = await findGame(args.join(' '));
-  if (!found) return print('usage: play <id|title>   (see `ls`)', 'warn');
+  const found = await needGame(args, 'play');
+  if (!found) return;
   const game = await getGame(found.id);
   const sys = systemById(game.system);
-  print(`Booting ${game.title} on ${sys.name}…`);
+  print(`Starting ${game.title} on ${sys.name}…`);
   await sleep(250);
   openConsole(game, sys);
 }
 
+const CHIP8_HELP = 'Move: arrow keys or W A S D · Action: Space · Exit: Esc or [ X ]';
+const EMU_HELP = 'D-pad: arrow keys · A: Z · B: X · X: A · Y: S · L/R: Q/E · Start: Enter · Select: V · Exit: Shift+Esc or [ X ]';
+
 function cmdControls() {
-  print('CHIP-8 KEYPAD → KEYBOARD', 'inv');
-  print('  1 2 3 C      1 2 3 4\n  4 5 6 D  →   Q W E R\n  7 8 9 E      A S D F\n  A 0 B F      Z X C V');
-  print('  Arrow keys also map to 5/7/8/9 (up/left/down/right).', 'dim');
+  heading('CHIP-8 GAMES');
+  print('  ' + CHIP8_HELP);
+  print('  Full keypad:  1 2 3 4 / Q W E R / A S D F / Z X C V', 'dim');
   print('');
-  print('EMULATED SYSTEMS (EmulatorJS defaults)', 'inv');
-  print('  D-pad: arrow keys   A: X   B: Z   X: S   Y: A   L/R: Q/E\n  Start: Enter   Select: Shift   Gamepads work too.');
-  print('  Open the emulator menu (bottom bar) to remap keys, save states or go fullscreen.', 'dim');
-  print('');
-  print('Exit any game with SHIFT+ESC or the [ X ] button.', 'dim');
+  heading('ALL OTHER CONSOLES (default keys)');
+  print('  ' + EMU_HELP);
+  print('  Gamepads work too: plug one in and press a button.', 'dim');
+  print('  The bar at the bottom of the game has the menu: change keys, save/load state, fullscreen.', 'dim');
 }
 
 function setTheme(name) {
@@ -276,48 +358,52 @@ function setTheme(name) {
 }
 
 function cmdTheme(args) {
-  if (!THEMES.includes(args[0])) return print(`usage: theme <${THEMES.join('|')}>`, 'warn');
-  setTheme(args[0]);
-  print(`Phosphor set to ${args[0]}.`);
+  let name = args[0];
+  if (name === 'next') name = THEMES[(THEMES.indexOf(localStorage.getItem('arcadeos.theme') || 'green') + 1) % THEMES.length];
+  if (!THEMES.includes(name)) return print(['Pick a color: ', ...THEMES.flatMap((t) => [button(t, `theme ${t}`), ' '])], 'warn');
+  setTheme(name);
+  print(`Screen color set to ${name}.`);
 }
 
 function cmdCrt(args) {
   const on = args[0] ? args[0] === 'on' : !document.body.classList.contains('crt');
   document.body.classList.toggle('crt', on);
   localStorage.setItem('arcadeos.crt', on ? 'on' : 'off');
-  print(`CRT effect ${on ? 'on' : 'off'}.`);
+  print(`Old-TV effect ${on ? 'on' : 'off'}.`);
 }
 
 function cmdAbout() {
   print('ArcadeOS — a retro game console in your browser.');
-  print('Built-in CHIP-8 VM. Other consoles are powered by EmulatorJS (emulatorjs.org) and libretro cores.', 'dim');
-  print('Your games are stored only in this browser (IndexedDB). Nothing is uploaded.', 'dim');
-  print('Only play ROMs you own or that are legally free to share.', 'dim');
+  print('CHIP-8 games run on a built-in emulator. Other consoles are powered by EmulatorJS (emulatorjs.org).', 'dim');
+  print('Your games are stored only in this browser. Nothing is uploaded to a server.', 'dim');
+  print('Only play games you own or that are free to share.', 'dim');
 }
 
 // ---------------------------------------------------------------- console window
 
 function openConsole(game, sys) {
   closeConsole(true);
-  $('#console-title').textContent = `▶ ${game.title}  [${sys.name}]`;
+  $('#console-title').textContent = `▶ ${game.title}  ·  ${sys.name}`;
   consoleWin.hidden = false;
   input.blur();
 
   if (sys.id === 'chip8') {
+    $('#console-help').textContent = CHIP8_HELP;
     const canvas = el('canvas', { width: 640, height: 320 });
     const fg = getComputedStyle(document.body).getPropertyValue('--fg').trim();
     const vm = new Chip8(canvas, { color: fg });
-    const pad = el('div', { className: 'touchpad' });
+    const touch = el('div', { className: 'touchpad' });
     for (const [label, key] of [['←', 7], ['↑', 5], ['↓', 8], ['→', 9], ['●', 6]]) {
       const b = el('button', { type: 'button' }, label);
       b.addEventListener('pointerdown', () => vm.press(key, true));
       for (const ev of ['pointerup', 'pointerleave', 'pointercancel']) b.addEventListener(ev, () => vm.press(key, false));
-      pad.append(b);
+      touch.append(b);
     }
-    consoleBody.append(canvas, pad);
+    consoleBody.append(canvas, touch);
     game.data.arrayBuffer().then((buf) => { vm.load(new Uint8Array(buf)); vm.start(); });
     session = { stop: () => vm.stop() };
   } else {
+    $('#console-help').textContent = EMU_HELP;
     const frame = el('iframe', { src: `player.html?id=${game.id}`, allow: 'autoplay; fullscreen; gamepad', title: game.title });
     consoleBody.append(frame);
     frame.addEventListener('load', () => frame.focus());
@@ -331,7 +417,7 @@ function closeConsole(silent) {
   session = null;
   consoleBody.innerHTML = '';
   consoleWin.hidden = true;
-  if (!silent) print('Game closed.', 'dim');
+  if (!silent) print(['Game closed. ', button('MY GAMES', 'ls')], 'dim');
   input.focus();
 }
 
@@ -344,17 +430,30 @@ addEventListener('message', (e) => {
 
 // ---------------------------------------------------------------- input handling
 
+function distance(a, b) {
+  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
+  for (let j = 1; j <= b.length; j++) d[0][j] = j;
+  for (let i = 1; i <= a.length; i++)
+    for (let j = 1; j <= b.length; j++)
+      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
+  return d[a.length][b.length];
+}
+
+function suggest(word) {
+  const names = [...Object.keys(COMMANDS), ...Object.keys(ALIASES)];
+  const best = names.map((n) => [n, distance(word, n)]).sort((x, y) => x[1] - y[1])[0];
+  return best && best[1] <= 2 ? ALIASES[best[0]] || best[0] : null;
+}
+
 async function run(line) {
   line = line.trim();
-  print([el('span', { className: 'dim' }, $('#prompt').textContent + ' '), line]);
-
   if (pendingAnswer) {
-    const resolve = pendingAnswer;
-    pendingAnswer = null;
-    $('#prompt').textContent = 'guest@arcadeos:~$';
-    resolve(line);
-    return;
+    // A typed line answers the question; a clicked command cancels it first.
+    if (document.activeElement === input || !line) return answer(line);
+    answer('');
   }
+  if (isUploadOpen()) closeUpload();
+  print([el('span', { className: 'dim' }, PROMPT + ' '), line]);
   if (!line) return;
   if (history[history.length - 1] !== line) history.push(line);
   history.splice(0, Math.max(0, history.length - 100));
@@ -362,21 +461,24 @@ async function run(line) {
   localStorage.setItem('arcadeos.history', JSON.stringify(history));
 
   const [rawName, ...args] = line.split(/\s+/);
-  const name = ALIASES[rawName.toLowerCase()] || rawName.toLowerCase();
+  const lower = rawName.toLowerCase();
+  const name = ALIASES[lower] || lower;
   const cmd = COMMANDS[name];
   if (!cmd) {
-    print(`${rawName}: command not found. Type `, 'err').append(link('help'), '.');
+    const guess = suggest(lower);
+    print(guess
+      ? [`"${rawName}" is not a command. Did you mean `, link(guess), '?']
+      : [`"${rawName}" is not a command. Type `, link('help'), ' to see what you can do.'], 'err');
     return;
   }
-  try { await cmd.run(args); } catch (e) { print('Error: ' + e.message, 'err'); console.error(e); }
+  try { await cmd.run(args); } catch (e) { print('Something went wrong: ' + e.message, 'err'); console.error(e); }
 }
 
 function complete() {
-  const value = input.value;
-  const parts = value.split(/\s+/);
+  const parts = input.value.split(/\s+/);
   let options;
-  if (parts.length === 1) options = [...Object.keys(COMMANDS)];
-  else if (parts[0] === 'load') options = SYSTEMS.map((s) => s.id);
+  if (parts.length === 1) options = Object.keys(COMMANDS);
+  else if (parts[0] === 'upload') options = SYSTEMS.map((s) => s.id);
   else if (parts[0] === 'theme') options = THEMES;
   else if (parts[0] === 'crt') options = ['on', 'off'];
   else return;
@@ -411,33 +513,59 @@ input.addEventListener('keydown', (e) => {
   }
 });
 
+// Menu bar + function keys.
+const menuKeys = {};
+document.querySelectorAll('#menubar button').forEach((b) => {
+  b.addEventListener('click', () => run(b.dataset.cmd));
+  menuKeys[b.querySelector('kbd').textContent] = b.dataset.cmd;
+});
+
 addEventListener('keydown', (e) => {
-  if (session && e.key === 'Escape') { e.preventDefault(); closeConsole(); }
+  if (e.key === 'Escape') {
+    if (isUploadOpen()) { e.preventDefault(); closeUpload(); return; }
+    if (session) { e.preventDefault(); closeConsole(); return; }
+  }
+  if (!session && menuKeys[e.key]) { e.preventDefault(); run(menuKeys[e.key]); }
 });
 
-terminal.addEventListener('click', () => {
-  if (!session && !getSelection().toString()) input.focus();
+terminal.addEventListener('click', (e) => {
+  if (!session && !getSelection().toString() && !e.target.closest('button, a, input, select')) input.focus();
 });
 
-fileInput.addEventListener('change', () => {
-  if (fileInput.files.length) installFiles([...fileInput.files], fileInput.dataset.system || undefined);
-});
-
-// Drag & drop ROMs anywhere on the page.
+// Drag & drop files anywhere opens the upload window with them.
 let dragDepth = 0;
-addEventListener('dragenter', (e) => { e.preventDefault(); if (++dragDepth === 1) $('#dropzone').hidden = false; });
-addEventListener('dragleave', () => { if (--dragDepth === 0) $('#dropzone').hidden = true; });
+const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
+addEventListener('dragenter', (e) => { if (!hasFiles(e) || isUploadOpen()) return; e.preventDefault(); if (++dragDepth === 1) $('#dropzone').hidden = false; });
+addEventListener('dragleave', () => { if (dragDepth && --dragDepth === 0) $('#dropzone').hidden = true; });
 addEventListener('dragover', (e) => e.preventDefault());
 addEventListener('drop', (e) => {
   e.preventDefault();
   dragDepth = 0;
   $('#dropzone').hidden = true;
-  if (e.dataTransfer.files.length) installFiles([...e.dataTransfer.files]);
+  if (!isUploadOpen() && e.dataTransfer.files.length && !session) cmdUpload([], [...e.dataTransfer.files]);
 });
 
 setInterval(() => { $('#clock').textContent = new Date().toLocaleTimeString([], { hour12: false }); }, 1000);
 
 // ---------------------------------------------------------------- boot
+
+async function welcome(clear) {
+  if (clear) output.innerHTML = '';
+  print(banner('ARCADE OS'), 'banner');
+  print('');
+  print('Welcome! ArcadeOS plays retro console games right in your browser.');
+  print('');
+  heading('QUICK START');
+  const steps = el('div', { className: 'steps' }, [
+    el('div', { className: 'step' }, [el('span', { className: 'num' }, '1'), button('⇩ GET FREE GAMES', 'catalog', 'primary'), el('span', { className: 'dim' }, 'Download games that are ready to play.')]),
+    el('div', { className: 'step' }, [el('span', { className: 'num' }, '2'), button('⇪ UPLOAD YOUR GAME', 'upload', 'primary'), el('span', { className: 'dim' }, 'Add your own game files (ROMs) from your computer.')]),
+    el('div', { className: 'step' }, [el('span', { className: 'num' }, '3'), button('▶ MY GAMES', 'ls', 'primary'), el('span', { className: 'dim' }, 'Pick a game and press PLAY.')]),
+  ]);
+  print(steps);
+  print('');
+  print(['New to terminals? Just click the buttons. Prefer typing? Type ', link('help'), ' and press Enter.'], 'dim');
+  print('');
+}
 
 let booting = false;
 async function boot() {
@@ -447,28 +575,23 @@ async function boot() {
   output.innerHTML = '';
   let skip = false;
   const skipper = () => { skip = true; };
-  addEventListener('keydown', skipper, { once: true });
-  addEventListener('pointerdown', skipper, { once: true });
+  addEventListener('keydown', skipper);
+  addEventListener('pointerdown', skipper);
   const step = (ms) => (skip ? Promise.resolve() : sleep(ms));
 
   const lines = [
-    ['ARCADE BIOS (C) 1986-2026  ROM v0.1', ''],
+    ['ARCADE BIOS (C) 1986-2026  ROM v0.2', ''],
     ['CPU: 6502/Z80/68000/MIPS COMPATIBLE ........ OK', 'dim'],
     ['MEMORY TEST: 640K ........................... OK', 'dim'],
     [`DETECTING CONSOLES: ${SYSTEMS.length} FOUND ................. OK`, 'dim'],
-    ['MOUNTING /library (IndexedDB) .............. OK', 'dim'],
-    ['LOADING SHELL...', 'dim'],
+    ['MOUNTING GAME LIBRARY ...................... OK', 'dim'],
+    ['(press any key to skip)', 'dim'],
   ];
-  for (const [text, cls] of lines) { print(text, cls); await step(180); }
+  for (const [text, cls] of lines) { print(text, cls); await step(160); }
   await step(250);
-  output.innerHTML = '';
-  print(banner('ARCADE OS'), 'banner');
-  print('');
-  print('Welcome to ArcadeOS — retro consoles in your browser.');
-  print(['Type ', link('help'), ' to see commands, ', link('catalog'), ' to get games, or ', link('ls'), ' to see your library.']);
-  print('');
   removeEventListener('keydown', skipper);
   removeEventListener('pointerdown', skipper);
+  await welcome(true);
   booting = false;
   refreshStatus();
   input.focus();

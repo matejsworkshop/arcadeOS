@@ -126,6 +126,7 @@ a.cmd:hover, button.link:hover { background: var(--fg); color: var(--bg); text-s
   color: var(--bg);
   text-shadow: none;
 }
+#console-help { padding: 4px 10px; border-top: 1px solid var(--fg-dim); font-size: 0.85em; text-align: center; }
 #console-title { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #console-exit { background: var(--bg); color: var(--fg); border: none; font: inherit; cursor: pointer; }
 #console-body { flex: 1; position: relative; display: flex; align-items: center; justify-content: center; overflow: hidden; }
@@ -155,7 +156,146 @@ a.cmd:hover, button.link:hover { background: var(--fg); color: var(--bg); text-s
 }
 @media (pointer: coarse) { .touchpad { display: flex; } }
 
+/* ---- menu bar ---- */
+#menubar {
+  display: flex;
+  gap: 4px;
+  padding: 4px 8px;
+  border-bottom: 1px solid var(--fg-dim);
+  overflow-x: auto;
+  flex: none;
+  scrollbar-width: none;
+}
+#menubar button {
+  flex: none;
+  font: inherit;
+  color: var(--fg);
+  background: transparent;
+  border: 1px solid var(--fg-dim);
+  padding: 1px 10px;
+  cursor: pointer;
+  text-shadow: inherit;
+}
+#menubar button:hover, #menubar button:focus-visible { background: var(--fg); color: var(--bg); text-shadow: none; outline: none; }
+#menubar button.primary { border-color: var(--fg); }
+kbd { font: inherit; font-size: 0.75em; opacity: 0.7; margin-right: 2px; }
+
+#hint { font-size: 0.8em; margin-top: 2px; }
+#cmd::placeholder { color: var(--fg-dim); opacity: 0.5; }
+
+/* ---- buttons inside the terminal ---- */
+.btn {
+  font: inherit;
+  color: var(--fg);
+  background: transparent;
+  border: 1px solid var(--fg-dim);
+  padding: 0 8px;
+  margin: 1px 0;
+  cursor: pointer;
+  text-shadow: inherit;
+}
+.btn.primary { border-color: var(--fg); background: color-mix(in srgb, var(--fg) 12%, transparent); }
+.btn:hover:not(:disabled), .btn:focus-visible { background: var(--fg); color: var(--bg); text-shadow: none; outline: none; }
+.btn:disabled { opacity: 0.4; cursor: not-allowed; }
+.small { font-size: 0.8em; }
+
+/* ---- game cards ---- */
+.cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 10px;
+  margin: 8px 0;
+  white-space: normal;
+}
+.card {
+  border: 1px solid var(--fg-dim);
+  padding: 8px 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.card:hover { border-color: var(--fg); box-shadow: 0 0 10px var(--glow); }
+.card-sys { font-size: 0.75em; text-transform: uppercase; color: var(--bg); background: var(--fg-dim); align-self: flex-start; padding: 0 6px; text-shadow: none; }
+.card-title { font-size: 1.35em; }
+.card-title.clickable { cursor: pointer; }
+.card-title.clickable:hover { text-decoration: underline; }
+.card-meta, .card-desc { font-size: 0.85em; }
+.card-actions { margin-top: auto; padding-top: 6px; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; }
+
+/* ---- welcome steps ---- */
+.steps { display: flex; flex-direction: column; gap: 6px; margin-top: 6px; white-space: normal; }
+.step { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.step .num { width: 1.5em; text-align: center; border: 1px solid var(--fg-dim); }
+.step .btn { min-width: 13em; text-align: left; }
+
+/* ---- upload dialog ---- */
+.modal {
+  position: absolute;
+  inset: 0;
+  z-index: 70;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(0, 0, 0, 0.75);
+  padding: 16px;
+}
+.modal[hidden] { display: none; }
+.modal-box {
+  width: min(760px, 100%);
+  max-height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg);
+  border: 2px solid var(--fg);
+  box-shadow: 0 0 30px var(--glow);
+}
+.modal-title { display: flex; justify-content: space-between; align-items: center; padding: 2px 10px; background: var(--fg); color: var(--bg); text-shadow: none; }
+.modal-close { font: inherit; background: var(--bg); color: var(--fg); border: none; cursor: pointer; }
+.modal-body { padding: 12px 16px; overflow-y: auto; }
+.modal-actions { display: flex; justify-content: flex-end; gap: 10px; padding: 10px 16px; border-top: 1px solid var(--fg-dim); }
+.modal-actions .btn { padding: 2px 16px; }
+
+.drop-area {
+  border: 2px dashed var(--fg-dim);
+  padding: 22px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+}
+.drop-area.over { border-color: var(--fg); background: color-mix(in srgb, var(--fg) 10%, transparent); }
+.drop-area.compact { padding: 8px; }
+.drop-area.compact .big, .drop-area.compact > div:nth-child(2) { display: none; }
+.drop-area .big { font-size: 1.6em; }
+
+.upload-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr auto;
+  gap: 4px 12px;
+  align-items: end;
+  border: 1px solid var(--fg-dim);
+  padding: 8px 10px;
+  margin-top: 10px;
+}
+.upload-row.needs-system { border-color: var(--warn); }
+.upload-row .file { grid-column: 1 / -1; color: var(--fg-dim); word-break: break-all; }
+.upload-row label { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.upload-row .label { font-size: 0.8em; color: var(--fg-dim); }
+.upload-row input, .upload-row select {
+  font: inherit;
+  color: var(--fg);
+  background: #000;
+  border: 1px solid var(--fg-dim);
+  padding: 2px 6px;
+  width: 100%;
+}
+.upload-row input:focus, .upload-row select:focus { border-color: var(--fg); outline: none; }
+.upload-row.needs-system select { border-color: var(--warn); }
+
 @media (max-width: 640px) {
+  .upload-row { grid-template-columns: 1fr; }
+  .step .btn { min-width: 0; }
   html, body { font-size: 17px; }
   #console-window { inset: 32px 0 0; }
   .banner { font-size: 8px; }
