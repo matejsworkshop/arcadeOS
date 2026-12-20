@@ -520,16 +520,17 @@ input.addEventListener('keydown', (e) => {
 // Menu bar + function keys.
 const menuKeys = {};
 document.querySelectorAll('#menubar button').forEach((b) => {
-  b.addEventListener('click', () => run(b.dataset.cmd));
+  b.addEventListener('click', () => { if (started && !booting) run(b.dataset.cmd); });
   menuKeys[b.querySelector('kbd').textContent] = b.dataset.cmd;
 });
 
 addEventListener('keydown', (e) => {
+  if (!started) return;
   if (e.key === 'Escape') {
     if (isUploadOpen()) { e.preventDefault(); closeUpload(); return; }
     if (session) { e.preventDefault(); closeConsole(); return; }
   }
-  if (!session && menuKeys[e.key]) { e.preventDefault(); run(menuKeys[e.key]); }
+  if (!session && !booting && menuKeys[e.key]) { e.preventDefault(); run(menuKeys[e.key]); }
 });
 
 terminal.addEventListener('click', (e) => {
@@ -546,7 +547,7 @@ addEventListener('drop', (e) => {
   e.preventDefault();
   dragDepth = 0;
   $('#dropzone').hidden = true;
-  if (!isUploadOpen() && e.dataTransfer.files.length && !session) cmdUpload([], [...e.dataTransfer.files]);
+  if (started && !booting && !isUploadOpen() && e.dataTransfer.files.length && !session) cmdUpload([], [...e.dataTransfer.files]);
 });
 
 setInterval(() => { $('#clock').textContent = new Date().toLocaleTimeString([], { hour12: false }); }, 1000);
@@ -577,32 +578,121 @@ async function boot() {
   booting = true;
   closeConsole(true);
   output.innerHTML = '';
+  const promptArea = [$('#prompt-line'), $('#hint')];
+  promptArea.forEach((n) => { n.style.visibility = 'hidden'; });
   let skip = false;
   const skipper = () => { skip = true; };
   addEventListener('keydown', skipper);
   addEventListener('pointerdown', skipper);
   const step = (ms) => (skip ? Promise.resolve() : sleep(ms));
+  const ok = (label, value) => print([pad(label, 10), pad(value, 42), el('span', { className: 'ok' }, 'OK')]);
 
-  const lines = [
-    ['ARCADE BIOS (C) 1986-2026  ROM v0.2', ''],
-    ['CPU: 6502/Z80/68000/MIPS COMPATIBLE ........ OK', 'dim'],
-    ['MEMORY TEST: 640K ........................... OK', 'dim'],
-    [`DETECTING CONSOLES: ${SYSTEMS.length} FOUND ................. OK`, 'dim'],
-    ['MOUNTING GAME LIBRARY ...................... OK', 'dim'],
-    ['(press any key to skip)', 'dim'],
-  ];
-  for (const [text, cls] of lines) { print(text, cls); await step(160); }
+  print('ARCADE BIOS (C) 1986-2026   ROM v0.2', 'inv');
+  print('(press any key to skip)', 'dim');
+  print('');
   await step(250);
+  ok('CPU', '6502 / Z80 / 68000 / R3000 COMPATIBLE');
+  await step(150);
+
+  // Memory test: count up on one line.
+  const mem = print('');
+  for (let k = 0; k <= 640; k += 32) {
+    mem.textContent = `${pad('MEMORY', 10)}${pad(k + 'K', 42)}`;
+    await step(25);
+  }
+  mem.append(el('span', { className: 'ok' }, 'OK'));
+  ok('VIDEO', 'PHOSPHOR CRT 640x480');
+  await step(120);
+  ok('SOUND', 'SQUARE WAVE SYNTH');
+  await step(120);
+  const pads = navigator.getGamepads?.().filter(Boolean).length || 0;
+  ok('INPUT', `KEYBOARD${pads ? ` + ${plural(pads, 'GAMEPAD')}` : ''}`);
+  await step(120);
+  const games = await listGames().catch(() => []);
+  ok('STORAGE', `${plural(games.length, 'GAME').toUpperCase()} IN LIBRARY`);
+  await step(200);
+
+  print('');
+  print(`DETECTING CONSOLES...`, 'dim');
+  const names = SYSTEMS.map((s) => s.id.toUpperCase());
+  for (let i = 0; i < names.length; i += 6) {
+    print(names.slice(i, i + 6).map((n) => pad('✓ ' + n, 13)).join(''), 'dim');
+    await step(90);
+  }
+  print(`${SYSTEMS.length} CONSOLES READY`);
+  print('');
+
+  const bar = print('');
+  for (let i = 0; i <= 20; i++) {
+    bar.textContent = `LOADING SHELL [${'#'.repeat(i)}${'.'.repeat(20 - i)}]`;
+    await step(30);
+  }
+  await step(300);
   removeEventListener('keydown', skipper);
   removeEventListener('pointerdown', skipper);
   await welcome(true);
+  promptArea.forEach((n) => { n.style.visibility = ''; });
   booting = false;
   refreshStatus();
   input.focus();
 }
 
+// ---------------------------------------------------------------- title screen
+
+let started = false;
+const screenEl = $('#screen');
+
+// A short rising square-wave jingle. Pressing start is a user gesture, so browsers allow the sound.
+function chime() {
+  try {
+    const ctx = new AudioContext();
+    [523.25, 659.25, 783.99, 1046.5].forEach((freq, i) => {
+      const osc = ctx.createOscillator();
+      const gain = ctx.createGain();
+      const t = ctx.currentTime + i * 0.09;
+      osc.type = 'square';
+      osc.frequency.value = freq;
+      gain.gain.setValueAtTime(0.0001, t);
+      gain.gain.exponentialRampToValueAtTime(0.05, t + 0.01);
+      gain.gain.exponentialRampToValueAtTime(0.0001, t + (i === 3 ? 0.5 : 0.12));
+      osc.connect(gain).connect(ctx.destination);
+      osc.start(t);
+      osc.stop(t + 0.55);
+    });
+    setTimeout(() => ctx.close(), 1200);
+  } catch { /* no audio: boot silently */ }
+}
+
+async function powerOn() {
+  if (started) return;
+  started = true;
+  chime();
+  $('#start-btn').classList.add('pressed');
+  await sleep(350);
+  screenEl.classList.add('power-off');      // title screen collapses to a line…
+  await sleep(250);
+  $('#start-screen').remove();
+  screenEl.classList.remove('power-off');
+  screenEl.classList.add('power-on');       // …and the terminal switches on from it
+  setTimeout(() => screenEl.classList.remove('power-on'), 900);
+  boot();
+}
+
+function showStartScreen() {
+  $('#start-logo').textContent = banner('ARCADE OS');
+  const ticker = SYSTEMS.filter((s) => s.id !== 'chip8').map((s) => s.name.toUpperCase()).join('  ·  ');
+  $('#start-ticker-text').textContent = `${ticker}  ·  ${ticker}  ·  `;
+  $('#start-btn').addEventListener('click', powerOn);
+  $('#start-btn').focus();
+  addEventListener('keydown', function onKey(e) {
+    if (started) return removeEventListener('keydown', onKey);
+    if (e.target.closest?.('.modal')) return; // e.g. the update popup has focus
+    if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); powerOn(); }
+  });
+}
+
 setTheme(localStorage.getItem('arcadeos.theme') || 'green');
 document.body.classList.toggle('crt', localStorage.getItem('arcadeos.crt') !== 'off');
-boot();
+showStartScreen();
 // Don't interrupt a running game; maybeShowUpdate() runs again when it closes.
 startUpdateChecks({ isBusy: () => !!session || isUploadOpen() });

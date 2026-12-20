@@ -13,6 +13,16 @@
 </head>
 <body class="crt">
 <div id="screen">
+  <!-- Title screen shown on entry. Pressing start powers the system on and runs the boot sequence. -->
+  <div id="start-screen" role="dialog" aria-label="Start ArcadeOS">
+    <pre id="start-logo" class="banner" aria-hidden="true"></pre>
+    <div class="start-sub">RETRO CONSOLE TERMINAL</div>
+    <button id="start-btn" type="button">▶ PRESS START</button>
+    <div class="start-hint dim">press ENTER or click to power on</div>
+    <div class="start-ticker dim" aria-hidden="true"><span id="start-ticker-text"></span></div>
+    <div class="start-foot dim">ARCADEOS v0.2 · YOUR GAMES STAY IN YOUR BROWSER</div>
+  </div>
+
   <header id="statusbar">
     <span>ARCADE<b>OS</b> v0.2</span>
     <span id="status-games">0 GAMES</span>

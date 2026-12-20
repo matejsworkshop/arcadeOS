@@ -5,6 +5,8 @@ It's a static site with no build step, made to be hosted on GitHub Pages.
 
 ## Features
 
+- **Title screen and boot sequence**: a *Press Start* screen greets you. Starting plays a chiptune chime and a CRT
+  switch-on effect, then a BIOS-style boot (memory test, console detection) that any key skips.
 - **Terminal shell, but easy to use**: a CRT look with scanlines and glow. A menu bar (F1–F8), a quick-start screen
   and clickable buttons mean you never have to type, but every button runs a real command, so typing works too.
   Mistyped commands get a "did you mean…?" suggestion.
