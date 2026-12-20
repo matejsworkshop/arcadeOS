@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ArcadeOS Player</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #000; overflow: hidden; }
+  #game { width: 100%; height: 100%; }
+  #err { color: #ff5555; font: 18px monospace; padding: 2em; display: none; }
+</style>
+</head>
+<body>
+<div id="game"></div>
+<pre id="err"></pre>
+<script type="module">
+  // Hosts one EmulatorJS instance. The parent terminal opens this page in an iframe with ?id=<library id>.
+  import { getGame } from './js/library.js';
+  import { systemById } from './js/systems.js';
+
+  const fail = (msg) => {
+    const el = document.getElementById('err');
+    el.textContent = 'ERROR: ' + msg;
+    el.style.display = 'block';
+    parent.postMessage({ type: 'arcadeos:error', message: msg }, location.origin);
+  };
+
+  const id = Number(new URLSearchParams(location.search).get('id'));
+  const game = await getGame(id).catch(() => null);
+  if (!game) {
+    fail('Game not found in library.');
+  } else {
+    const sys = systemById(game.system);
+    const theme = getComputedStyle(parent.document.documentElement).getPropertyValue('--fg').trim() || '#33ff66';
+    Object.assign(window, {
+      EJS_player: '#game',
+      EJS_core: sys.core,
+      EJS_gameName: game.title,
+      EJS_gameUrl: new File([game.data], game.filename),
+      EJS_pathtodata: 'https://cdn.emulatorjs.org/stable/data/',
+      EJS_startOnLoaded: true,
+      EJS_color: theme,
+      EJS_backgroundColor: '#000',
+    });
+    const s = document.createElement('script');
+    s.src = window.EJS_pathtodata + 'loader.js';
+    s.onerror = () => fail('Could not reach the EmulatorJS CDN. Check your connection.');
+    document.body.appendChild(s);
+  }
+
+  // Let the terminal close the game with Escape even while the iframe has focus.
+  addEventListener('keydown', (e) => {
+    if (e.key === 'Escape' && e.shiftKey) parent.postMessage({ type: 'arcadeos:exit' }, location.origin);
+  });
+</script>
+</body>
+</html>

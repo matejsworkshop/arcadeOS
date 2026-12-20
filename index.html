@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ArcadeOS — retro console terminal</title>
+<meta name="description" content="A retro game console emulator in your browser, driven from a command terminal.">
+<link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'><rect width='16' height='16' fill='%23000'/><text x='2' y='13' font-size='12' font-family='monospace' fill='%2333ff66'>&gt;_</text></svg>">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=VT323&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body class="crt">
+<div id="screen">
+  <header id="statusbar">
+    <span>ARCADE<b>OS</b> v0.1</span>
+    <span id="status-games">0 GAMES</span>
+    <span id="clock">--:--:--</span>
+  </header>
+
+  <main id="terminal" aria-live="polite">
+    <div id="output"></div>
+    <div id="prompt-line">
+      <span id="prompt">guest@arcadeos:~$</span>
+      <input id="cmd" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="Command input">
+    </div>
+  </main>
+
+  <section id="console-window" hidden>
+    <div id="console-titlebar">
+      <span id="console-title">RUNNING</span>
+      <span class="hint">[SHIFT+ESC] exit</span>
+      <button id="console-exit" type="button">[ X ]</button>
+    </div>
+    <div id="console-body"></div>
+  </section>
+
+  <div id="dropzone" hidden>DROP ROM FILES TO INSTALL</div>
+</div>
+<input id="file-input" type="file" multiple hidden>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

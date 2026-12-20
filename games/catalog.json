@@ -1,0 +1,23 @@
+{
+  "_comment": "Games listed here can be downloaded into the library with `get`. Only add ROMs you have the right to share (your own work, public domain, or freely licensed homebrew). Paths are relative to the site root.",
+  "games": [
+    {
+      "id": "squash",
+      "title": "Squash",
+      "system": "chip8",
+      "url": "roms/chip8/squash.ch8",
+      "author": "ArcadeOS",
+      "license": "MIT",
+      "description": "Keep the ball in play against the wall. W/S or Up/Down."
+    },
+    {
+      "id": "meteor",
+      "title": "Meteor Dodge",
+      "system": "chip8",
+      "url": "roms/chip8/dodge.ch8",
+      "author": "ArcadeOS",
+      "license": "MIT",
+      "description": "Dodge falling meteors; it speeds up as you score. A/D or Left/Right."
+    }
+  ]
+}
