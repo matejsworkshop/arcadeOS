@@ -300,3 +300,8 @@ kbd { font: inherit; font-size: 0.75em; opacity: 0.7; margin-right: 2px; }
   #console-window { inset: 32px 0 0; }
   .banner { font-size: 8px; }
 }
+
+/* ---- update popup: sits above everything, including a running game ---- */
+#update-modal { z-index: 80; }
+.update-box { width: min(520px, 100%); }
+.update-box p { margin: 0 0 10px; }

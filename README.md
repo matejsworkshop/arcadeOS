@@ -48,7 +48,18 @@ Then open http://localhost:8000.
 
 ## Deploy to GitHub Pages
 
-Go to **Settings → Pages**, set **Source: Deploy from a branch**, and pick the branch and the `/ (root)` folder.
+1. Go to **Settings → Pages** and set **Source: GitHub Actions**.
+2. Push to `main`, or run **Deploy to GitHub Pages** from the **Actions** tab.
+
+The workflow (`.github/workflows/pages.yml`) stamps every deploy with a new version:
+
+- `version.json` and `js/version.js` get the new version.
+- Every CSS/JS link gets `?v=<version>`, so browsers download the new files instead of reusing old cached ones.
+
+Pages that are already open, or that a browser loaded from its cache, check `version.json` at startup,
+every 5 minutes, and whenever the tab is shown again. If the server has a newer version, a popup offers a
+hard refresh. It waits until any running game is closed. In the repo itself the version is `dev`,
+which turns the check off when running locally.
 
 ## Adding games to the catalog
 
@@ -73,6 +84,9 @@ js/chip8.js       CHIP-8 interpreter
 js/systems.js     supported consoles
 js/library.js     IndexedDB game storage
 js/upload.js      upload dialog
+js/update.js      "new version available" popup
+js/version.js     version stamp (set by the deploy workflow)
+version.json      version stamp the update check compares against
 games/catalog.json
 roms/
 ```

@@ -2,6 +2,8 @@ import { Chip8 } from './chip8.js';
 import { SYSTEMS, systemById } from './systems.js';
 import { addGame, getGame, listGames, removeGame, updateGame } from './library.js';
 import { openUpload, closeUpload, isUploadOpen } from './upload.js';
+import { startUpdateChecks, maybeShowUpdate } from './update.js';
+import { VERSION } from './version.js';
 
 const $ = (sel) => document.querySelector(sel);
 const output = $('#output');
@@ -377,6 +379,7 @@ function cmdAbout() {
   print('CHIP-8 games run on a built-in emulator. Other consoles are powered by EmulatorJS (emulatorjs.org).', 'dim');
   print('Your games are stored only in this browser. Nothing is uploaded to a server.', 'dim');
   print('Only play games you own or that are free to share.', 'dim');
+  print(`Build: ${VERSION}`, 'dim');
 }
 
 // ---------------------------------------------------------------- console window
@@ -418,6 +421,7 @@ function closeConsole(silent) {
   consoleBody.innerHTML = '';
   consoleWin.hidden = true;
   if (!silent) print(['Game closed. ', button('MY GAMES', 'ls')], 'dim');
+  maybeShowUpdate(); // an update found mid-game waits until now
   input.focus();
 }
 
@@ -600,3 +604,5 @@ async function boot() {
 setTheme(localStorage.getItem('arcadeos.theme') || 'green');
 document.body.classList.toggle('crt', localStorage.getItem('arcadeos.crt') !== 'off');
 boot();
+// Don't interrupt a running game; maybeShowUpdate() runs again when it closes.
+startUpdateChecks({ isBusy: () => !!session || isUploadOpen() });

@@ -1,0 +1,46 @@
+# Deploys the site to GitHub Pages and stamps a fresh version on every deploy.
+# The version lets open pages notice they're out of date (see js/update.js), and the ?v= on
+# every file makes browsers download new copies instead of using old cached ones.
+name: Deploy to GitHub Pages
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Stamp version
+        run: |
+          VERSION="$(date -u +%Y%m%d.%H%M)-${GITHUB_SHA::7}"
+          echo "Deploying version $VERSION"
+          printf "export const VERSION = '%s';\n" "$VERSION" > js/version.js
+          printf '{ "version": "%s" }\n' "$VERSION" > version.json
+          # Add ?v=VERSION to every local CSS/JS reference so new deploys bypass old caches.
+          sed -i -E "s#(href|src)=\"(css|js)/([^\"?]+)\"#\1=\"\2/\3?v=$VERSION\"#g" index.html
+          sed -i -E "s#from '\./js/([^'?]+)'#from './js/\1?v=$VERSION'#g" player.html
+          sed -i -E "s#from '\./([^'?]+\.js)'#from './\1?v=$VERSION'#g" js/*.js
+          grep -n "?v=" index.html player.html js/*.js
+
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: .
+      - id: deployment
+        uses: actions/deploy-pages@v4
