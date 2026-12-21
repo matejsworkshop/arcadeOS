@@ -1,6 +1,6 @@
 # arcadeOS
 
-A retro game console emulator in your browser, driven from a green-screen command terminal.
+A retro game console emulator in your browser, styled like a green-screen terminal and run entirely with buttons.
 It's a static site with no build step, made to be hosted on GitHub Pages.
 
 ## Features
