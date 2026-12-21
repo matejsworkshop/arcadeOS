@@ -46,7 +46,7 @@ function show() {
     <div class="modal-box update-box">
       <div class="modal-title"><span id="update-title">⟳ UPDATE AVAILABLE</span></div>
       <div class="modal-body">
-        <p>A new version of ArcadeOS is out, but your browser is still running an older saved copy.
+        <p>A new version of arcadeOS is out, but your browser is still running an older saved copy.
            Reload to get the latest version. Things may not work properly until you do.</p>
         <p class="dim small">Your games and settings are kept. Version ${VERSION} → ${latest}</p>
         ${triedAlready ? `<p class="warn small">Still seeing this after reloading? Press Ctrl+Shift+R

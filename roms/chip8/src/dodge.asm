@@ -1,4 +1,4 @@
-; METEOR DODGE - original ArcadeOS game. A/D (or arrows) move ship.
+; METEOR DODGE - original arcadeOS game. A/D (or arrows) move ship.
 start:
   cls
   ld va, 24

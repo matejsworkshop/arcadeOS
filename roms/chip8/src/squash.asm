@@ -1,4 +1,4 @@
-; SQUASH - original ArcadeOS game. W/S (or arrows) move paddle.
+; SQUASH - original arcadeOS game. W/S (or arrows) move paddle.
 start:
   cls
   ld va, 12

@@ -2,52 +2,40 @@ import { Chip8 } from './chip8.js';
 import { SYSTEMS, systemById } from './systems.js';
 import { addGame, getGame, listGames, removeGame, updateGame } from './library.js';
 import { openUpload, closeUpload, isUploadOpen } from './upload.js';
+import { confirmDialog, promptDialog, isDialogOpen } from './dialog.js';
 import { startUpdateChecks, maybeShowUpdate } from './update.js';
 import { VERSION } from './version.js';
 
 const $ = (sel) => document.querySelector(sel);
 const output = $('#output');
-const input = $('#cmd');
 const terminal = $('#terminal');
 const consoleWin = $('#console-window');
 const consoleBody = $('#console-body');
-const PROMPT = 'guest@arcadeos:~$';
 
 const THEMES = ['green', 'amber', 'cyan', 'white'];
-const history = JSON.parse(localStorage.getItem('arcadeos.history') || '[]');
-let historyPos = history.length;
-let pendingAnswer = null; // resolver while the shell is waiting for an answer
-let session = null;       // the running game, if any
+let session = null;        // the running game, if any
+let currentView = 'home';
+let libraryFilter = 'all'; // console filter on the My Games screen
 let catalogCache = null;
+const downloading = new Map(); // catalog id -> progress text while downloading
 
-// ---------------------------------------------------------------- output helpers
+// ---------------------------------------------------------------- helpers
 
 function el(tag, props = {}, children = []) {
   const node = Object.assign(document.createElement(tag), props);
-  for (const c of [].concat(children)) if (c != null) node.append(c instanceof Node ? c : String(c));
+  for (const c of [].concat(children)) if (c != null && c !== false) node.append(c instanceof Node ? c : String(c));
   return node;
 }
 
 function print(content = '', cls = '') {
   const line = el('div', { className: 'line ' + cls }, content);
   output.append(line);
-  scrollDown();
   return line;
 }
 
-const scrollDown = () => { terminal.scrollTop = terminal.scrollHeight; };
-
-// Inline clickable text that runs a command as if it were typed.
-function link(label, command = label) {
-  const a = el('a', { className: 'cmd', href: '#', title: `Runs: ${command}` }, label);
-  a.addEventListener('click', (e) => { e.preventDefault(); run(command); });
-  return a;
-}
-
-// A bracketed button that runs a command.
-function button(label, command, cls = '') {
-  const b = el('button', { type: 'button', className: 'btn ' + cls, title: `Runs: ${command}` }, label);
-  b.addEventListener('click', () => run(command));
+function button(label, onClick, cls = '') {
+  const b = el('button', { type: 'button', className: 'btn ' + cls }, label);
+  b.addEventListener('click', onClick);
   return b;
 }
 
@@ -56,109 +44,163 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const fmtSize = (b) => (b < 1024 ? b + ' B' : b < 1048576 ? (b / 1024).toFixed(1) + ' KB' : (b / 1048576).toFixed(1) + ' MB');
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
-// Ask a question. `choices` are [label, answer] pairs shown as buttons; typing works too.
-function ask(question, choices = []) {
-  const buttons = choices.map(([label, value]) => {
-    const b = el('button', { type: 'button', className: 'btn' }, label);
-    b.addEventListener('click', () => answer(value));
-    return b;
-  });
-  print([question, ' ', ...buttons.flatMap((b) => [b, ' '])], 'warn');
-  $('#prompt').textContent = 'answer>';
-  input.focus();
-  return new Promise((resolve) => { pendingAnswer = resolve; });
-}
-
-function answer(value) {
-  if (!pendingAnswer) return;
-  print([el('span', { className: 'dim' }, 'answer> '), value]);
-  const resolve = pendingAnswer;
-  pendingAnswer = null;
-  $('#prompt').textContent = PROMPT;
-  resolve(value);
-}
-
-function progressBar(line, label, frac) {
-  const width = 24, filled = Math.round(frac * width);
-  line.textContent = `${label} [${'#'.repeat(filled)}${'.'.repeat(width - filled)}] ${Math.round(frac * 100)}%`;
+// The status line at the bottom of the screen.
+function message(text, kind = '') {
+  const m = $('#msg-text');
+  m.textContent = '> ' + text;
+  m.className = kind;
 }
 
 async function refreshStatus() {
   $('#status-games').textContent = plural((await listGames()).length, 'GAME').toUpperCase();
 }
 
-function heading(text) { print(text, 'inv'); }
+// ---------------------------------------------------------------- logo
 
-// ---------------------------------------------------------------- banner
-
-const LETTERS = {
-  A: [' █████╗ ', '██╔══██╗', '███████║', '██╔══██║', '██║  ██║', '╚═╝  ╚═╝'],
-  R: ['██████╗ ', '██╔══██╗', '██████╔╝', '██╔══██╗', '██║  ██║', '╚═╝  ╚═╝'],
-  C: [' ██████╗', '██╔════╝', '██║     ', '██║     ', '╚██████╗', ' ╚═════╝'],
-  D: ['██████╗ ', '██╔══██╗', '██║  ██║', '██║  ██║', '██████╔╝', '╚═════╝ '],
-  E: ['███████╗', '██╔════╝', '█████╗  ', '██╔══╝  ', '███████╗', '╚══════╝'],
-  O: [' ██████╗ ', '██╔═══██╗', '██║   ██║', '██║   ██║', '╚██████╔╝', ' ╚═════╝ '],
-  S: ['███████╗', '██╔════╝', '███████╗', '╚════██║', '███████║', '╚══════╝'],
-  ' ': ['  ', '  ', '  ', '  ', '  ', '  '],
-};
-const banner = (word) => [0, 1, 2, 3, 4, 5].map((r) => [...word].map((c) => LETTERS[c][r]).join('')).join('\n');
-
-// ---------------------------------------------------------------- commands
-
-const COMMANDS = {
-  // games
-  ls:       { group: 'GAMES', desc: 'show the games in your library', run: cmdLs },
-  catalog:  { group: 'GAMES', desc: 'browse free games you can download', run: cmdCatalog },
-  get:      { group: 'GAMES', args: '<number|all>', desc: 'download a free game, e.g. get 1', run: cmdGet },
-  upload:   { group: 'GAMES', args: '[console]', desc: 'add your own game files (ROMs)', run: cmdUpload },
-  play:     { group: 'GAMES', args: '<id|title>', desc: 'start a game, e.g. play 1', run: cmdPlay },
-  rename:   { group: 'GAMES', args: '<id> [title]', desc: 'change a game\'s title', run: cmdRename },
-  info:     { group: 'GAMES', args: '<id>', desc: 'show details about a game', run: cmdInfo },
-  rm:       { group: 'GAMES', args: '<id>', desc: 'delete a game from your library', run: cmdRm },
-  // help
-  help:     { group: 'HELP', desc: 'show this list', run: cmdHelp },
-  systems:  { group: 'HELP', desc: 'consoles you can play and their file types', run: cmdSystems },
-  controls: { group: 'HELP', desc: 'which keys to press in games', run: cmdControls },
-  about:    { group: 'HELP', desc: 'about ArcadeOS', run: cmdAbout },
-  // look
-  theme:    { group: 'SCREEN', args: '<' + THEMES.join('|') + '>', desc: 'change the screen color', run: cmdTheme },
-  crt:      { group: 'SCREEN', args: '[on|off]', desc: 'turn the old-TV scanlines on or off', run: cmdCrt },
-  clear:    { group: 'SCREEN', desc: 'clear the screen (or press Ctrl+L)', run: () => { output.innerHTML = ''; } },
-  home:     { group: 'SCREEN', desc: 'show the welcome screen again', run: () => welcome(true) },
-  reboot:   { group: 'SCREEN', desc: 'restart ArcadeOS', run: () => boot() },
-};
-const ALIASES = {
-  '?': 'help', cls: 'clear', dir: 'ls', library: 'ls', list: 'ls', games: 'ls', mygames: 'ls',
-  run: 'play', start: 'play', del: 'rm', delete: 'rm', remove: 'rm', download: 'get', store: 'catalog', shop: 'catalog',
-  load: 'upload', install: 'upload', add: 'upload', import: 'upload', mv: 'rename', consoles: 'systems', keys: 'controls',
-  color: 'theme', colour: 'theme', menu: 'home', welcome: 'home',
+// Pixel font for the logo: '#' is a lit pixel. Lowercase letters are shorter, d has an ascender.
+const GLYPHS = {
+  a: ['.....', '.###.', '....#', '.####', '#...#', '.####'],
+  r: ['.....', '#.##.', '##..#', '#....', '#....', '#....'],
+  c: ['.....', '.###.', '#...#', '#....', '#...#', '.###.'],
+  d: ['....#', '.####', '#...#', '#...#', '#...#', '.####'],
+  e: ['.....', '.###.', '#...#', '#####', '#....', '.###.'],
+  O: ['.###.', '#...#', '#...#', '#...#', '#...#', '.###.'],
+  S: ['.####', '#....', '.###.', '....#', '....#', '####.'],
 };
 
-function cmdHelp() {
-  heading('HOW TO USE ARCADEOS');
-  print('Type a command and press Enter, click a menu button at the top, or click any [button] or underlined word.');
-  for (const group of ['GAMES', 'HELP', 'SCREEN']) {
-    print('');
-    print(group, 'dim');
-    for (const [name, c] of Object.entries(COMMANDS).filter(([, c]) => c.group === group)) {
-      print(['  ', link(pad(name, 9), name), pad(c.args || '', 15), el('span', { className: 'dim' }, c.desc)]);
-    }
-  }
-  print('');
-  print('SHORTCUTS', 'dim');
-  print('  F1–F8 menu buttons · TAB completes a command · ↑/↓ earlier commands · Shift+Esc leaves a game', 'dim');
+// Draws a word as an SVG of square pixels, with a faint drop shadow down and to the right.
+// SVG keeps it sharp at any size and lets it use the current screen color.
+function logo(word = 'arcadeOS') {
+  const rows = 6;
+  const px = Array.from({ length: rows }, (_, r) => [...word].map((ch) => GLYPHS[ch][r]).join('.'));
+  const cols = px[0].length;
+  const rects = (dx, dy, cls) => px.flatMap((line, y) => [...line].map((p, x) =>
+    p === '#' ? `<rect class="${cls}" x="${x + dx}" y="${y + dy}" width="0.9" height="0.9"/>` : '')).join('');
+  const wrap = el('div', { className: 'logo', role: 'img' });
+  wrap.setAttribute('aria-label', word);
+  wrap.innerHTML = `<svg viewBox="0 0 ${cols + 0.35} ${rows + 0.35}" xmlns="http://www.w3.org/2000/svg">
+    ${rects(0.35, 0.35, 'shadow')}${rects(0, 0, 'lit')}</svg>`;
+  return wrap;
 }
 
-function cmdSystems() {
-  heading(`CONSOLES — ${SYSTEMS.length} supported`);
-  print(`${pad('ID', 11)}${pad('CONSOLE', 32)}${pad('YEAR', 6)}GAME FILES`, 'dim');
-  for (const s of SYSTEMS) {
-    const files = s.ext.length ? s.ext.map((e) => '.' + e).join(' ') : '.zip (choose this console when uploading)';
-    print([pad(s.id, 11), pad(s.name, 32), pad(s.year, 6), el('span', { className: 'dim' }, files)]);
+// ---------------------------------------------------------------- screens
+
+const VIEWS = {
+  home:     { path: 'HOME',      render: viewHome },
+  library:  { path: 'MY_GAMES',  render: viewLibrary },
+  catalog:  { path: 'FREE_GAMES', render: viewCatalog },
+  consoles: { path: 'CONSOLES',  render: viewConsoles },
+  controls: { path: 'CONTROLS',  render: viewControls },
+  settings: { path: 'SETTINGS',  render: viewSettings },
+  help:     { path: 'HELP',      render: viewHelp },
+};
+
+// Show a screen. Each screen is drawn fresh, like a terminal program clearing the display.
+async function show(view) {
+  if (booting || !VIEWS[view]) return;
+  if (isUploadOpen()) closeUpload();
+  currentView = view;
+  document.querySelectorAll('#menubar [data-view]').forEach((b) => b.classList.toggle('active', b.dataset.view === view));
+  const scroll = terminal.scrollTop;
+  output.innerHTML = '';
+  print(`A:\\arcadeOS\\${VIEWS[view].path}>`, 'dim path');
+  await VIEWS[view].render();
+  terminal.scrollTop = 0;
+  return scroll;
+}
+
+// Redraw the current screen in place (after a rename, delete, download…).
+async function refresh() {
+  const scroll = terminal.scrollTop;
+  output.innerHTML = '';
+  print(`A:\\arcadeOS\\${VIEWS[currentView].path}>`, 'dim path');
+  await VIEWS[currentView].render();
+  terminal.scrollTop = scroll;
+}
+
+function heading(text) { print(text, 'inv'); }
+
+function card({ system, title, meta, desc, actions, onOpen }) {
+  const t = el('div', { className: 'card-title' }, title);
+  if (onOpen) {
+    t.classList.add('clickable');
+    t.title = 'Play';
+    t.addEventListener('click', onOpen);
   }
+  return el('div', { className: 'card' }, [
+    el('div', { className: 'card-sys' }, system),
+    t,
+    meta && el('div', { className: 'card-meta dim' }, meta),
+    desc && el('div', { className: 'card-desc dim' }, desc),
+    el('div', { className: 'card-actions' }, actions),
+  ]);
+}
+
+function gameCard(g) {
+  return card({
+    system: systemById(g.system)?.name ?? g.system,
+    title: g.title,
+    meta: `${fmtSize(g.size)} · ${g.source === 'catalog' ? 'downloaded' : 'uploaded'}${g.lastPlayed ? ' · played ' + new Date(g.lastPlayed).toLocaleDateString() : ''}`,
+    onOpen: () => play(g.id),
+    actions: [
+      button('▶ PLAY', () => play(g.id), 'primary'),
+      button('RENAME', () => renameGame(g)),
+      button('DELETE', () => deleteGame(g)),
+    ],
+  });
+}
+
+async function viewHome() {
+  print(logo());
   print('');
-  print('Zipped games (.zip / .7z) work too: choose the console in the upload window.', 'dim');
-  print(['To add a game: ', button('⇪ UPLOAD GAME', 'upload', 'primary')]);
+  print('Welcome! arcadeOS plays retro console games right in your browser.');
+  print('');
+
+  const games = await listGames();
+  const recent = games.filter((g) => g.lastPlayed).sort((a, b) => b.lastPlayed - a.lastPlayed).slice(0, 3);
+  if (recent.length) {
+    heading('CONTINUE PLAYING');
+    print(el('div', { className: 'cards' }, recent.map(gameCard)));
+    print('');
+  }
+
+  heading(games.length ? 'WHAT NEXT?' : 'QUICK START');
+  print(el('div', { className: 'steps' }, [
+    el('div', { className: 'step' }, [el('span', { className: 'num' }, '1'), button('⇩ GET FREE GAMES', () => show('catalog'), 'primary'), el('span', { className: 'dim' }, 'Download games that are ready to play.')]),
+    el('div', { className: 'step' }, [el('span', { className: 'num' }, '2'), button('⇪ UPLOAD YOUR GAME', () => upload(), 'primary'), el('span', { className: 'dim' }, 'Add your own game files (ROMs) from your computer.')]),
+    el('div', { className: 'step' }, [el('span', { className: 'num' }, '3'), button(`▶ MY GAMES (${games.length})`, () => show('library'), 'primary'), el('span', { className: 'dim' }, 'Pick a game and press PLAY.')]),
+  ]));
+  print('');
+  print('Tip: the buttons at the top take you anywhere. Keys F1–F9 work as shortcuts.', 'dim');
+}
+
+async function viewLibrary() {
+  const games = await listGames();
+  if (!games.length) {
+    heading('MY GAMES — empty');
+    print('');
+    print('You have no games yet. Get some free ones or upload your own:');
+    print('');
+    print([button('⇩ GET FREE GAMES', () => show('catalog'), 'primary'), ' ', button('⇪ UPLOAD YOUR GAME', () => upload(), 'primary')]);
+    return;
+  }
+
+  // Console filter: only shown when the library has more than one console.
+  const consoles = [...new Set(games.map((g) => g.system))];
+  if (!consoles.includes(libraryFilter)) libraryFilter = 'all';
+  const shown = libraryFilter === 'all' ? games : games.filter((g) => g.system === libraryFilter);
+  heading(`MY GAMES — ${plural(shown.length, 'game')}${libraryFilter === 'all' ? '' : ' on ' + systemById(libraryFilter).name}`);
+  if (consoles.length > 1) {
+    const chip = (id, label) => button(label, () => { libraryFilter = id; refresh(); }, 'chip' + (libraryFilter === id ? ' active' : ''));
+    print(el('div', { className: 'chips' }, [
+      el('span', { className: 'dim' }, 'Show: '),
+      chip('all', `All (${games.length})`),
+      ...consoles.map((id) => chip(id, `${systemById(id)?.name ?? id} (${games.filter((g) => g.system === id).length})`)),
+    ]));
+  }
+  print(el('div', { className: 'cards' }, shown.map(gameCard)));
+  print('');
+  print(['Add more: ', button('⇩ FREE GAMES', () => show('catalog')), ' ', button('⇪ UPLOAD GAME', () => upload())], 'dim');
 }
 
 async function loadCatalog() {
@@ -170,58 +212,139 @@ async function loadCatalog() {
   return catalogCache;
 }
 
-function card({ system, title, meta, desc, actions, onOpen }) {
-  const t = el('div', { className: 'card-title' }, title);
-  if (onOpen) { t.classList.add('clickable'); t.addEventListener('click', onOpen); }
-  return el('div', { className: 'card' }, [
-    el('div', { className: 'card-sys' }, system),
-    t,
-    meta && el('div', { className: 'card-meta dim' }, meta),
-    desc && el('div', { className: 'card-desc dim' }, desc),
-    el('div', { className: 'card-actions' }, actions),
-  ]);
-}
-
-async function cmdCatalog() {
+async function viewCatalog() {
   let games;
-  try { games = await loadCatalog(); } catch (e) { return print('Could not load the game catalog: ' + e.message, 'err'); }
+  try { games = await loadCatalog(); } catch (e) {
+    print('Could not load the list of free games: ' + e.message, 'err');
+    print(button('TRY AGAIN', () => refresh()));
+    return;
+  }
   const installed = new Map((await listGames()).filter((g) => g.catalogId).map((g) => [g.catalogId, g.id]));
-  heading(`FREE GAMES — ${plural(games.length, 'title')}, free to download and play`);
-  const grid = el('div', { className: 'cards' });
-  games.forEach((g, i) => {
+  const missing = games.filter((g) => !installed.has(g.id));
+  heading(`FREE GAMES — ${plural(games.length, 'game')}, free to download and play`);
+  print(el('div', { className: 'cards' }, games.map((g) => {
     const have = installed.get(g.id);
-    grid.append(card({
+    const progress = downloading.get(g.id);
+    return card({
       system: systemById(g.system)?.name ?? g.system,
       title: g.title,
       meta: `by ${g.author} · ${g.license}`,
       desc: g.description,
-      actions: have ? [button('▶ PLAY', `play ${have}`, 'primary'), el('span', { className: 'dim small' }, ' in your library')]
-                    : [button('⇩ GET', `get ${i + 1}`, 'primary')],
-    }));
-  });
-  print(grid);
-  print(['Download everything: ', button('⇩ GET ALL', 'get all'), '   Have your own games? ', button('⇪ UPLOAD', 'upload')], 'dim');
+      actions: have ? [button('▶ PLAY', () => play(have), 'primary'), el('span', { className: 'dim small' }, ' ✓ in your library')]
+        : progress ? [el('span', { className: 'progress' }, progress)]
+        : [button('⇩ GET', () => getGames([g]), 'primary')],
+    });
+  })));
+  print('');
+  print(missing.length
+    ? [button(`⇩ GET ALL (${missing.length})`, () => getGames(missing)), '   ', el('span', { className: 'dim' }, 'Have your own games? '), button('⇪ UPLOAD', () => upload())]
+    : [el('span', { className: 'dim' }, 'You have all of them! '), button('▶ MY GAMES', () => show('library'), 'primary')]);
 }
 
-async function cmdGet(args) {
-  if (!args[0]) return print(['Which game? For example ', link('get 1'), '. See the list with ', link('catalog'), '.'], 'warn');
-  let games;
-  try { games = await loadCatalog(); } catch (e) { return print('Could not load the game catalog: ' + e.message, 'err'); }
-  const picks = args[0] === 'all' ? games : [games[Number(args[0]) - 1] || games.find((g) => g.id === args[0])];
-  const have = new Set((await listGames()).map((g) => g.catalogId));
-  for (const g of picks) {
-    if (!g) { print(`There is no game number "${args[0]}". Type catalog to see the list.`, 'err'); continue; }
-    if (have.has(g.id)) { print(`${g.title} is already in your library.`, 'dim'); continue; }
-    const line = print('');
+function viewConsoles() {
+  heading(`CONSOLES — ${SYSTEMS.length} supported`);
+  print(`${pad('CONSOLE', 32)}${pad('YEAR', 6)}GAME FILES`, 'dim');
+  for (const s of SYSTEMS) {
+    const files = s.ext.length ? s.ext.map((e) => '.' + e).join(' ') : '.zip (choose this console when uploading)';
+    print([pad(s.name, 32), pad(s.year, 6), el('span', { className: 'dim' }, files)]);
+  }
+  print('');
+  print('Zipped games (.zip / .7z) work too: choose the console in the upload window.', 'dim');
+  print('');
+  print(button('⇪ UPLOAD A GAME', () => upload(), 'primary'));
+}
+
+const CHIP8_HELP = 'Move: arrow keys or W A S D · Action: Space · Exit: Esc or [ X ]';
+const EMU_HELP = 'D-pad: arrow keys · A: Z · B: X · X: A · Y: S · L/R: Q/E · Start: Enter · Select: V · Exit: Shift+Esc or [ X ]';
+
+function viewControls() {
+  heading('CHIP-8 GAMES');
+  print('  ' + CHIP8_HELP);
+  print('  Full keypad:  1 2 3 4 / Q W E R / A S D F / Z X C V', 'dim');
+  print('  On phones and tablets, on-screen buttons appear under the game.', 'dim');
+  print('');
+  heading('ALL OTHER CONSOLES (default keys)');
+  print('  ' + EMU_HELP);
+  print('  Gamepads work too: plug one in and press a button.', 'dim');
+  print('  The bar at the bottom of the game has the menu: change keys, save/load state, fullscreen.', 'dim');
+}
+
+function viewSettings() {
+  const theme = localStorage.getItem('arcadeos.theme') || 'green';
+  const crt = document.body.classList.contains('crt');
+  heading('SCREEN COLOR');
+  print(el('div', { className: 'chips' }, THEMES.map((t) =>
+    button(t.toUpperCase(), () => { setTheme(t); message(`Screen color set to ${t}.`); refresh(); }, 'chip swatch-' + t + (t === theme ? ' active' : '')))));
+  print('');
+  heading('OLD-TV EFFECT (scanlines and flicker)');
+  print(el('div', { className: 'chips' }, [
+    button('ON', () => setCrt(true), 'chip' + (crt ? ' active' : '')),
+    button('OFF', () => setCrt(false), 'chip' + (crt ? '' : ' active')),
+  ]));
+  print('');
+  heading('SYSTEM');
+  print([button('⟳ RESTART arcadeOS', () => boot()), '  ', el('span', { className: 'dim' }, 'Plays the boot sequence again. Your games are kept.')]);
+  print('');
+  heading('ABOUT');
+  print('arcadeOS — a retro game console in your browser.');
+  print('CHIP-8 games run on a built-in emulator. Other consoles are powered by EmulatorJS (emulatorjs.org).', 'dim');
+  print('Your games are stored only in this browser. Nothing is uploaded to a server.', 'dim');
+  print('Only play games you own or that are free to share.', 'dim');
+  print(`Build: ${VERSION}`, 'dim');
+}
+
+function viewHelp() {
+  heading('HOW TO USE arcadeOS');
+  const rows = [
+    ['GET GAMES', 'Open Free Games and press ⇩ GET to download a game into your library.'],
+    ['YOUR OWN', 'Press Upload Game, choose your game files (or drag them onto the page), check the console and press Install.'],
+    ['PLAY', 'Open My Games and press ▶ PLAY. Click a game\'s title to start it too.'],
+    ['EXIT GAME', 'Press [ X ] EXIT at the top of the game window, Esc (CHIP-8) or Shift+Esc (other consoles).'],
+    ['ORGANIZE', 'RENAME and DELETE are on every game card. Filter by console at the top of My Games.'],
+    ['SAVING', 'Your library is saved in this browser automatically. It is not shared between browsers or devices.'],
+  ];
+  for (const [k, v] of rows) print([el('span', { className: 'help-key' }, pad(k, 11)), v]);
+  print('');
+  heading('KEYBOARD SHORTCUTS');
+  const keys = [...document.querySelectorAll('#menubar button')].map((b) => [b.querySelector('kbd').textContent, b.textContent.replace(/^F\d+\s*/, '')]);
+  print(el('div', { className: 'chips' }, keys.map(([k, label]) => el('span', { className: 'keycap' }, [el('kbd', {}, k), ' ' + label]))));
+  print('');
+  print([button('⌨ CONTROLS', () => show('controls')), ' ', button('▣ CONSOLES', () => show('consoles'))]);
+}
+
+// ---------------------------------------------------------------- actions
+
+async function getGames(list) {
+  for (const g of list) {
+    if (downloading.has(g.id)) continue;
+    downloading.set(g.id, 'Waiting…');
+  }
+  if (currentView === 'catalog') refresh();
+  for (const g of list) {
     try {
-      const data = await download(g.url, (f) => progressBar(line, `Downloading ${pad(g.title, 16)}`, f));
-      const id = await addGame({ title: g.title, system: g.system, filename: g.url.split('/').pop(), data, source: 'catalog', catalogId: g.id });
-      print([`✓ "${g.title}" added to your library. `, button('▶ PLAY', `play ${id}`, 'primary')]);
+      const data = await download(g.url, (f) => {
+        downloading.set(g.id, `[${'#'.repeat(Math.round(f * 12)).padEnd(12, '.')}] ${Math.round(f * 100)}%`);
+        if (currentView === 'catalog') refreshProgress();
+      });
+      await addGame({ title: g.title, system: g.system, filename: g.url.split('/').pop(), data, source: 'catalog', catalogId: g.id });
+      message(`"${g.title}" added to your library.`);
     } catch (e) {
-      print(`Download failed for ${g.title}: ${e.message}`, 'err');
+      message(`Download failed for ${g.title}: ${e.message}`, 'err');
     }
+    downloading.delete(g.id);
+    if (currentView === 'catalog') refresh();
   }
   refreshStatus();
+}
+
+// Update progress text without redrawing the whole screen.
+function refreshProgress() {
+  document.querySelectorAll('.card').forEach((c) => {
+    const title = c.querySelector('.card-title')?.textContent;
+    const entry = catalogCache?.find((g) => g.title === title);
+    const p = c.querySelector('.progress');
+    if (entry && p && downloading.has(entry.id)) p.textContent = downloading.get(entry.id);
+  });
 }
 
 async function download(url, onProgress) {
@@ -243,114 +366,48 @@ async function download(url, onProgress) {
   return new Blob(chunks);
 }
 
-async function cmdUpload(args, files = []) {
-  const forced = args[0] && systemById(args[0]);
-  if (args[0] && !forced) return print([`I don't know a console called "${args[0]}". See `, link('systems'), ' for the list.'], 'err');
-  print('Upload window opened: choose or drop your game files there.', 'dim');
-  const installed = await openUpload(files, forced?.id);
-  if (!installed.length) return print('Upload cancelled.', 'dim');
-  for (const g of installed) {
-    print([`✓ "${g.title}" (${g.system.name}) added to your library. `, button('▶ PLAY', `play ${g.id}`, 'primary')]);
-  }
+async function upload(files = []) {
+  if (session || booting) return;
+  const installed = await openUpload(files);
+  if (!installed.length) return;
+  message(installed.length === 1
+    ? `"${installed[0].title}" (${installed[0].system.name}) added to your library.`
+    : `${plural(installed.length, 'game')} added to your library.`);
   refreshStatus();
+  libraryFilter = 'all';
+  show('library');
 }
 
-async function cmdLs() {
-  const games = await listGames();
-  if (!games.length) {
-    heading('MY GAMES — empty');
-    print('You have no games yet. Get some free ones or upload your own:');
-    print([button('⇩ FREE GAMES', 'catalog', 'primary'), ' ', button('⇪ UPLOAD GAME', 'upload', 'primary')]);
-    return;
-  }
-  heading(`MY GAMES — ${plural(games.length, 'game')}`);
-  const grid = el('div', { className: 'cards' });
-  for (const g of games) {
-    grid.append(card({
-      system: systemById(g.system)?.name ?? g.system,
-      title: g.title,
-      meta: `#${g.id} · ${fmtSize(g.size)} · ${g.source === 'catalog' ? 'downloaded' : 'uploaded'}`,
-      onOpen: () => run(`play ${g.id}`),
-      actions: [button('▶ PLAY', `play ${g.id}`, 'primary'), button('RENAME', `rename ${g.id}`), button('DELETE', `rm ${g.id}`)],
-    }));
-  }
-  print(grid);
-  print(['Add more: ', button('⇩ FREE GAMES', 'catalog'), ' ', button('⇪ UPLOAD GAME', 'upload')], 'dim');
+async function renameGame(g) {
+  const title = await promptDialog({ title: 'RENAME GAME', label: 'New title', value: g.title });
+  if (!title || title === g.title) return;
+  await updateGame(g.id, { title });
+  message(`Renamed to "${title}".`);
+  refresh();
 }
 
-async function findGame(arg) {
-  if (!arg) return null;
-  const games = await listGames();
-  const id = Number(arg.replace(/^#/, ''));
-  const q = arg.toLowerCase();
-  return games.find((g) => g.id === id)
-    || games.find((g) => g.title.toLowerCase() === q)
-    || games.find((g) => g.title.toLowerCase().startsWith(q))
-    || games.find((g) => g.title.toLowerCase().includes(q));
+async function deleteGame(g) {
+  const yes = await confirmDialog({
+    title: 'DELETE GAME',
+    text: `Delete "${g.title}" from your library? This can't be undone.`,
+    okLabel: 'Yes, delete',
+    cancelLabel: 'Keep it',
+    danger: true,
+  });
+  if (!yes) return;
+  await removeGame(g.id);
+  message(`Deleted "${g.title}".`);
+  refreshStatus();
+  refresh();
 }
 
-async function needGame(args, verb) {
-  const g = await findGame(args.join(' '));
-  if (!g) {
-    print(args.length ? `No game matches "${args.join(' ')}".` : `Which game? Give its number, e.g. ${verb} 1.`, 'warn');
-    print(['See your games with ', link('ls'), '.'], 'dim');
-  }
-  return g;
-}
-
-async function cmdInfo(args) {
-  const g = await needGame(args, 'info');
-  if (!g) return;
-  const sys = systemById(g.system);
-  print([['TITLE    ', g.title], ['CONSOLE  ', sys?.name], ['FILE     ', g.filename], ['SIZE     ', fmtSize(g.size)],
-    ['SOURCE   ', g.source === 'catalog' ? 'downloaded from catalog' : 'uploaded by you'],
-    ['ADDED    ', new Date(g.added).toLocaleString()]].map((r) => r.join('')).join('\n'));
-  print([button('▶ PLAY', `play ${g.id}`, 'primary'), ' ', button('RENAME', `rename ${g.id}`), ' ', button('DELETE', `rm ${g.id}`)]);
-}
-
-async function cmdRename(args) {
-  const g = await needGame(args.slice(0, 1), 'rename');
-  if (!g) return;
-  let title = args.slice(1).join(' ');
-  if (!title) title = await ask(`New title for "${g.title}"? Type it and press Enter (empty = cancel):`);
-  if (!title.trim()) return print('Rename cancelled.', 'dim');
-  await updateGame(g.id, { title: title.trim() });
-  print(`✓ Renamed to "${title.trim()}".`);
-}
-
-async function cmdRm(args) {
-  const g = await needGame(args, 'rm');
-  if (!g) return;
-  const a = await ask(`Delete "${g.title}" from your library?`, [['YES, DELETE', 'yes'], ['NO', 'no']]);
-  if (a.toLowerCase().startsWith('y')) {
-    await removeGame(g.id);
-    print(`✓ Deleted "${g.title}".`);
-    refreshStatus();
-  } else print('Kept it.', 'dim');
-}
-
-async function cmdPlay(args) {
-  const found = await needGame(args, 'play');
-  if (!found) return;
-  const game = await getGame(found.id);
+async function play(id) {
+  const game = await getGame(id);
+  if (!game) return message('That game is no longer in your library.', 'err');
   const sys = systemById(game.system);
-  print(`Starting ${game.title} on ${sys.name}…`);
-  await sleep(250);
+  await updateGame(id, { lastPlayed: Date.now() });
+  message(`Playing ${game.title} on ${sys.name}.`);
   openConsole(game, sys);
-}
-
-const CHIP8_HELP = 'Move: arrow keys or W A S D · Action: Space · Exit: Esc or [ X ]';
-const EMU_HELP = 'D-pad: arrow keys · A: Z · B: X · X: A · Y: S · L/R: Q/E · Start: Enter · Select: V · Exit: Shift+Esc or [ X ]';
-
-function cmdControls() {
-  heading('CHIP-8 GAMES');
-  print('  ' + CHIP8_HELP);
-  print('  Full keypad:  1 2 3 4 / Q W E R / A S D F / Z X C V', 'dim');
-  print('');
-  heading('ALL OTHER CONSOLES (default keys)');
-  print('  ' + EMU_HELP);
-  print('  Gamepads work too: plug one in and press a button.', 'dim');
-  print('  The bar at the bottom of the game has the menu: change keys, save/load state, fullscreen.', 'dim');
 }
 
 function setTheme(name) {
@@ -359,27 +416,11 @@ function setTheme(name) {
   localStorage.setItem('arcadeos.theme', name);
 }
 
-function cmdTheme(args) {
-  let name = args[0];
-  if (name === 'next') name = THEMES[(THEMES.indexOf(localStorage.getItem('arcadeos.theme') || 'green') + 1) % THEMES.length];
-  if (!THEMES.includes(name)) return print(['Pick a color: ', ...THEMES.flatMap((t) => [button(t, `theme ${t}`), ' '])], 'warn');
-  setTheme(name);
-  print(`Screen color set to ${name}.`);
-}
-
-function cmdCrt(args) {
-  const on = args[0] ? args[0] === 'on' : !document.body.classList.contains('crt');
+function setCrt(on) {
   document.body.classList.toggle('crt', on);
   localStorage.setItem('arcadeos.crt', on ? 'on' : 'off');
-  print(`Old-TV effect ${on ? 'on' : 'off'}.`);
-}
-
-function cmdAbout() {
-  print('ArcadeOS — a retro game console in your browser.');
-  print('CHIP-8 games run on a built-in emulator. Other consoles are powered by EmulatorJS (emulatorjs.org).', 'dim');
-  print('Your games are stored only in this browser. Nothing is uploaded to a server.', 'dim');
-  print('Only play games you own or that are free to share.', 'dim');
-  print(`Build: ${VERSION}`, 'dim');
+  message(`Old-TV effect ${on ? 'on' : 'off'}.`);
+  if (currentView === 'settings') refresh();
 }
 
 // ---------------------------------------------------------------- console window
@@ -388,7 +429,7 @@ function openConsole(game, sys) {
   closeConsole(true);
   $('#console-title').textContent = `▶ ${game.title}  ·  ${sys.name}`;
   consoleWin.hidden = false;
-  input.blur();
+  document.activeElement?.blur();
 
   if (sys.id === 'chip8') {
     $('#console-help').textContent = CHIP8_HELP;
@@ -420,166 +461,71 @@ function closeConsole(silent) {
   session = null;
   consoleBody.innerHTML = '';
   consoleWin.hidden = true;
-  if (!silent) print(['Game closed. ', button('MY GAMES', 'ls')], 'dim');
+  if (!silent) {
+    message('Game closed.');
+    refresh(); // e.g. updates "Continue playing" on the home screen
+  }
   maybeShowUpdate(); // an update found mid-game waits until now
-  input.focus();
 }
 
 $('#console-exit').addEventListener('click', () => closeConsole());
 addEventListener('message', (e) => {
   if (e.origin !== location.origin) return;
   if (e.data?.type === 'arcadeos:exit') closeConsole();
-  if (e.data?.type === 'arcadeos:error') print(e.data.message, 'err');
+  if (e.data?.type === 'arcadeos:error') message(e.data.message, 'err');
 });
 
-// ---------------------------------------------------------------- input handling
+// ---------------------------------------------------------------- menu and keys
 
-function distance(a, b) {
-  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);
-  for (let j = 1; j <= b.length; j++) d[0][j] = j;
-  for (let i = 1; i <= a.length; i++)
-    for (let j = 1; j <= b.length; j++)
-      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));
-  return d[a.length][b.length];
-}
-
-function suggest(word) {
-  const names = [...Object.keys(COMMANDS), ...Object.keys(ALIASES)];
-  const best = names.map((n) => [n, distance(word, n)]).sort((x, y) => x[1] - y[1])[0];
-  return best && best[1] <= 2 ? ALIASES[best[0]] || best[0] : null;
-}
-
-async function run(line) {
-  line = line.trim();
-  if (pendingAnswer) {
-    // A typed line answers the question; a clicked command cancels it first.
-    if (document.activeElement === input || !line) return answer(line);
-    answer('');
-  }
-  if (isUploadOpen()) closeUpload();
-  print([el('span', { className: 'dim' }, PROMPT + ' '), line]);
-  if (!line) return;
-  if (history[history.length - 1] !== line) history.push(line);
-  history.splice(0, Math.max(0, history.length - 100));
-  historyPos = history.length;
-  localStorage.setItem('arcadeos.history', JSON.stringify(history));
-
-  const [rawName, ...args] = line.split(/\s+/);
-  const lower = rawName.toLowerCase();
-  const name = ALIASES[lower] || lower;
-  const cmd = COMMANDS[name];
-  if (!cmd) {
-    const guess = suggest(lower);
-    print(guess
-      ? [`"${rawName}" is not a command. Did you mean `, link(guess), '?']
-      : [`"${rawName}" is not a command. Type `, link('help'), ' to see what you can do.'], 'err');
-    return;
-  }
-  try { await cmd.run(args); } catch (e) { print('Something went wrong: ' + e.message, 'err'); console.error(e); }
-}
-
-function complete() {
-  const parts = input.value.split(/\s+/);
-  let options;
-  if (parts.length === 1) options = Object.keys(COMMANDS);
-  else if (parts[0] === 'upload') options = SYSTEMS.map((s) => s.id);
-  else if (parts[0] === 'theme') options = THEMES;
-  else if (parts[0] === 'crt') options = ['on', 'off'];
-  else return;
-  const last = parts[parts.length - 1];
-  const matches = options.filter((o) => o.startsWith(last));
-  if (matches.length === 1) {
-    parts[parts.length - 1] = matches[0];
-    input.value = parts.join(' ') + ' ';
-  } else if (matches.length > 1) {
-    print(matches.join('   '), 'dim');
-  }
-}
-
-input.addEventListener('keydown', (e) => {
-  if (e.key === 'Enter') {
-    const v = input.value;
-    input.value = '';
-    run(v);
-  } else if (e.key === 'ArrowUp') {
-    e.preventDefault();
-    if (historyPos > 0) input.value = history[--historyPos];
-  } else if (e.key === 'ArrowDown') {
-    e.preventDefault();
-    historyPos = Math.min(history.length, historyPos + 1);
-    input.value = history[historyPos] ?? '';
-  } else if (e.key === 'Tab') {
-    e.preventDefault();
-    complete();
-  } else if (e.key === 'l' && e.ctrlKey) {
-    e.preventDefault();
-    output.innerHTML = '';
-  }
-});
-
-// Menu bar + function keys.
 const menuKeys = {};
 document.querySelectorAll('#menubar button').forEach((b) => {
-  b.addEventListener('click', () => { if (started && !booting) run(b.dataset.cmd); });
-  menuKeys[b.querySelector('kbd').textContent] = b.dataset.cmd;
+  const go = () => {
+    if (!started || booting || session) return;
+    if (b.dataset.action === 'upload') upload();
+    else show(b.dataset.view);
+  };
+  b.addEventListener('click', go);
+  menuKeys[b.querySelector('kbd').textContent] = go;
 });
 
 addEventListener('keydown', (e) => {
-  if (!started) return;
+  if (!started || isDialogOpen()) return;
   if (e.key === 'Escape') {
     if (isUploadOpen()) { e.preventDefault(); closeUpload(); return; }
     if (session) { e.preventDefault(); closeConsole(); return; }
   }
-  if (!session && !booting && menuKeys[e.key]) { e.preventDefault(); run(menuKeys[e.key]); }
-});
-
-terminal.addEventListener('click', (e) => {
-  if (!session && !getSelection().toString() && !e.target.closest('button, a, input, select')) input.focus();
+  if (!session && !booting && menuKeys[e.key]) { e.preventDefault(); menuKeys[e.key](); }
 });
 
 // Drag & drop files anywhere opens the upload window with them.
 let dragDepth = 0;
 const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes('Files');
-addEventListener('dragenter', (e) => { if (!hasFiles(e) || isUploadOpen()) return; e.preventDefault(); if (++dragDepth === 1) $('#dropzone').hidden = false; });
+addEventListener('dragenter', (e) => {
+  if (!hasFiles(e) || isUploadOpen() || !started || booting || session) return;
+  e.preventDefault();
+  if (++dragDepth === 1) $('#dropzone').hidden = false;
+});
 addEventListener('dragleave', () => { if (dragDepth && --dragDepth === 0) $('#dropzone').hidden = true; });
 addEventListener('dragover', (e) => e.preventDefault());
 addEventListener('drop', (e) => {
   e.preventDefault();
   dragDepth = 0;
   $('#dropzone').hidden = true;
-  if (started && !booting && !isUploadOpen() && e.dataTransfer.files.length && !session) cmdUpload([], [...e.dataTransfer.files]);
+  if (started && !booting && !session && !isUploadOpen() && e.dataTransfer.files.length) upload([...e.dataTransfer.files]);
 });
 
 setInterval(() => { $('#clock').textContent = new Date().toLocaleTimeString([], { hour12: false }); }, 1000);
 
 // ---------------------------------------------------------------- boot
 
-async function welcome(clear) {
-  if (clear) output.innerHTML = '';
-  print(banner('ARCADE OS'), 'banner');
-  print('');
-  print('Welcome! ArcadeOS plays retro console games right in your browser.');
-  print('');
-  heading('QUICK START');
-  const steps = el('div', { className: 'steps' }, [
-    el('div', { className: 'step' }, [el('span', { className: 'num' }, '1'), button('⇩ GET FREE GAMES', 'catalog', 'primary'), el('span', { className: 'dim' }, 'Download games that are ready to play.')]),
-    el('div', { className: 'step' }, [el('span', { className: 'num' }, '2'), button('⇪ UPLOAD YOUR GAME', 'upload', 'primary'), el('span', { className: 'dim' }, 'Add your own game files (ROMs) from your computer.')]),
-    el('div', { className: 'step' }, [el('span', { className: 'num' }, '3'), button('▶ MY GAMES', 'ls', 'primary'), el('span', { className: 'dim' }, 'Pick a game and press PLAY.')]),
-  ]);
-  print(steps);
-  print('');
-  print(['New to terminals? Just click the buttons. Prefer typing? Type ', link('help'), ' and press Enter.'], 'dim');
-  print('');
-}
-
 let booting = false;
 async function boot() {
   if (booting) return;
   booting = true;
   closeConsole(true);
+  document.body.classList.add('booting');
   output.innerHTML = '';
-  const promptArea = [$('#prompt-line'), $('#hint')];
-  promptArea.forEach((n) => { n.style.visibility = 'hidden'; });
+  message('BOOTING…');
   let skip = false;
   const skipper = () => { skip = true; };
   addEventListener('keydown', skipper);
@@ -587,7 +533,7 @@ async function boot() {
   const step = (ms) => (skip ? Promise.resolve() : sleep(ms));
   const ok = (label, value) => print([pad(label, 10), pad(value, 42), el('span', { className: 'ok' }, 'OK')]);
 
-  print('ARCADE BIOS (C) 1986-2026   ROM v0.2', 'inv');
+  print('arcadeOS BIOS (C) 1986-2026   ROM v0.2', 'inv');
   print('(press any key to skip)', 'dim');
   print('');
   await step(250);
@@ -613,7 +559,7 @@ async function boot() {
   await step(200);
 
   print('');
-  print(`DETECTING CONSOLES...`, 'dim');
+  print('DETECTING CONSOLES...', 'dim');
   const names = SYSTEMS.map((s) => s.id.toUpperCase());
   for (let i = 0; i < names.length; i += 6) {
     print(names.slice(i, i + 6).map((n) => pad('✓ ' + n, 13)).join(''), 'dim');
@@ -624,17 +570,18 @@ async function boot() {
 
   const bar = print('');
   for (let i = 0; i <= 20; i++) {
-    bar.textContent = `LOADING SHELL [${'#'.repeat(i)}${'.'.repeat(20 - i)}]`;
+    bar.textContent = `LOADING MENU [${'#'.repeat(i)}${'.'.repeat(20 - i)}]`;
     await step(30);
   }
   await step(300);
   removeEventListener('keydown', skipper);
   removeEventListener('pointerdown', skipper);
-  await welcome(true);
-  promptArea.forEach((n) => { n.style.visibility = ''; });
   booting = false;
+  document.body.classList.remove('booting');
+  message('READY.');
   refreshStatus();
-  input.focus();
+  await show('home');
+  document.querySelector('#menubar button')?.focus({ preventScroll: true });
 }
 
 // ---------------------------------------------------------------- title screen
@@ -679,7 +626,7 @@ async function powerOn() {
 }
 
 function showStartScreen() {
-  $('#start-logo').textContent = banner('ARCADE OS');
+  $('#start-logo').replaceWith(Object.assign(logo(), { id: 'start-logo' }));
   const ticker = SYSTEMS.filter((s) => s.id !== 'chip8').map((s) => s.name.toUpperCase()).join('  ·  ');
   $('#start-ticker-text').textContent = `${ticker}  ·  ${ticker}  ·  `;
   $('#start-btn').addEventListener('click', powerOn);
@@ -695,4 +642,4 @@ setTheme(localStorage.getItem('arcadeos.theme') || 'green');
 document.body.classList.toggle('crt', localStorage.getItem('arcadeos.crt') !== 'off');
 showStartScreen();
 // Don't interrupt a running game; maybeShowUpdate() runs again when it closes.
-startUpdateChecks({ isBusy: () => !!session || isUploadOpen() });
+startUpdateChecks({ isBusy: () => !!session || isUploadOpen() || isDialogOpen() });

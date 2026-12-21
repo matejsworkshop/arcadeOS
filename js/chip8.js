@@ -1,4 +1,4 @@
-// ArcadeOS built-in CHIP-8 virtual machine.
+// arcadeOS built-in CHIP-8 virtual machine.
 // A small, self-contained interpreter so the site has playable games with zero downloads.
 
 const FONT = [

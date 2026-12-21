@@ -6,7 +6,7 @@
       "title": "Squash",
       "system": "chip8",
       "url": "roms/chip8/squash.ch8",
-      "author": "ArcadeOS",
+      "author": "arcadeOS",
       "license": "MIT",
       "description": "Keep the ball in play against the wall. W/S or Up/Down."
     },
@@ -15,7 +15,7 @@
       "title": "Meteor Dodge",
       "system": "chip8",
       "url": "roms/chip8/dodge.ch8",
-      "author": "ArcadeOS",
+      "author": "arcadeOS",
       "license": "MIT",
       "description": "Dodge falling meteors; it speeds up as you score. A/D or Left/Right."
     }

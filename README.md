@@ -1,42 +1,29 @@
-# ArcadeOS
+# arcadeOS
 
 A retro game console emulator in your browser, driven from a green-screen command terminal.
 It's a static site with no build step, made to be hosted on GitHub Pages.
 
 ## Features
 
+- **Terminal look, button navigation**: a green-screen CRT style with scanlines and glow, but no typing.
+  A menu bar opens each screen (Home, My Games, Free Games, Upload Game, Consoles, Controls, Settings, Help),
+  and keys F1–F9 work as shortcuts. Messages appear in a status line at the bottom.
 - **Title screen and boot sequence**: a *Press Start* screen greets you. Starting plays a chiptune chime and a CRT
   switch-on effect, then a BIOS-style boot (memory test, console detection) that any key skips.
-- **Terminal shell, but easy to use**: a CRT look with scanlines and glow. A menu bar (F1–F8), a quick-start screen
-  and clickable buttons mean you never have to type, but every button runs a real command, so typing works too.
-  Mistyped commands get a "did you mean…?" suggestion.
 - **24 systems**: NES, SNES, N64, DS, Game Boy / Color / Advance, PlayStation, Genesis, Master System,
   Game Gear, Sega CD, 32X, Atari 2600 / 7800 / Lynx, PC Engine, Virtual Boy, Neo Geo Pocket, WonderSwan,
   ColecoVision, Commodore 64, Arcade (FinalBurn Neo) and CHIP-8.
 - **Game library**: games are saved in the browser (IndexedDB), so they're still there after a reload.
-  Download free games from the catalog, or **upload your own** with the *Upload Game* button (F4) or by dragging files
-  onto the page. The upload window detects the console from the file type, lets you set the title, and asks you to
-  pick a console when it can't tell (e.g. .zip files). Games are shown as cards with Play / Rename / Delete.
+  Download free games, or **upload your own** with *Upload Game* or by dragging files onto the page. The upload
+  window detects the console from the file type, lets you set the title, and asks you to pick a console when it
+  can't tell (e.g. .zip files). Each game card has Play / Rename / Delete, and My Games can filter by console.
+  Home shows the games you played most recently.
 - **Built-in CHIP-8 VM** with two original games (*Squash*, *Meteor Dodge*), so you can play right away.
-- **Themes**: `theme green|amber|cyan|white`. Turn the CRT effect on or off with `crt`.
+- **Settings**: screen color (green, amber, cyan, white), the old-TV effect, and restart.
 
 Every system except CHIP-8 is emulated by [EmulatorJS](https://emulatorjs.org) (libretro cores),
-which is loaded from its CDN the first time you play.
-
-## Commands
-
-| Command | What it does |
-|---|---|
-| `help` | List all commands |
-| `systems` | Supported consoles and file types |
-| `ls` | My games (F2) |
-| `catalog` / `get <n\|all>` | Browse and download free games (F3) |
-| `upload [console]` | Open the upload window for your own game files (F4) |
-| `play <id\|title>` / `rename <id> [title]` / `rm <id>` / `info <id>` | Play and manage games |
-| `systems` / `controls` | Supported consoles (F6) / keyboard controls (F7) |
-| `theme`, `crt`, `clear`, `home`, `about`, `reboot` | Screen color (F8), scanlines, clear, welcome screen, restart |
-
-Exit a running game with **Shift+Esc** or the `[ X ]` button.
+which is loaded from its CDN the first time you play. Exit a game with **[ X ] EXIT**, **Esc** (CHIP-8)
+or **Shift+Esc** (other consoles).
 
 ## Run locally
 
@@ -78,14 +65,15 @@ python3 tools/chip8asm.py roms/chip8/src/squash.asm roms/chip8/squash.ch8
 ## Layout
 
 ```
-index.html        terminal UI
+index.html        page layout
 player.html       EmulatorJS host (opened in an iframe per game)
 css/style.css     CRT theme
-js/main.js        shell, commands, console window
+js/main.js        screens, menu, boot sequence, console window
 js/chip8.js       CHIP-8 interpreter
 js/systems.js     supported consoles
 js/library.js     IndexedDB game storage
 js/upload.js      upload dialog
+js/dialog.js      rename / delete dialogs
 js/update.js      "new version available" popup
 js/version.js     version stamp (set by the deploy workflow)
 version.json      version stamp the update check compares against
